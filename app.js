@@ -385,7 +385,7 @@
       </div>
       <div class="vivo-listas">
         <div><h4>Adentro ahora</h4>${adentro.length ? `<div class="vivo-personas">${adentro.map((p) => `<span class="chip">${esc(quien(p.ultima))} · desde ${hhmm(p.ultima.fecha_hora)}</span>`).join('')}</div>` : '<p class="nota">Nadie tiene una entrada abierta.</p>'}</div>
-        <div><h4>Últimas marcaciones</h4>${validas.length ? `<ol class="vivo-ultimas">${validas.slice(-6).reverse().map((m) => `<li><span class="mono">${hhmm(m.fecha_hora)}</span> ${esc(quien(m))}${m.tipo ? ` <span class="tenue">· ${m.tipo}</span>` : ''}</li>`).join('')}</ol>` : '<p class="nota">Todavía nadie ha marcado.</p>'}</div>
+        <div><h4>Últimas marcaciones</h4>${validas.length ? `<ol class="vivo-ultimas">${validas.slice(-6).reverse().map((m) => `<li><span class="mono">${hhmm(m.fecha_hora)}</span> ${esc(quien(m))}${m.tipo ? ` <span class="tenue">· ${m.tipo}</span>` : ''}${m.metodo === 'rostro' ? ' <span class="tenue">· rostro</span>' : ''}${m.fuera_zona ? ` <span class="chip chip-critico">fuera de sede${m.distancia_m ? ' · ' + Math.round(m.distancia_m) + ' m' : ''}</span>` : ''}</li>`).join('')}</ol>` : '<p class="nota">Todavía nadie ha marcado.</p>'}</div>
       </div></div>`;
   }
   setInterval(() => { if (vistaActual === 'tablero' && !document.hidden) pintarEnVivo(); }, 60000);
@@ -887,8 +887,9 @@
     t.querySelectorAll('tr.clic').forEach((tr) => tr.addEventListener('click', () => editarEmpleado(estado.empleados.find((e) => e.id === tr.dataset.id))));
   }
   function editarEmpleado(emp) {
+    const campoRostro = emp ? [{ tipo: 'texto', html: `<div class="ancho bloque-rostro"><div><b>Rostro para marcar en la tablet</b><span class="sub" id="rostro-estado">Revisando…</span></div><button class="btn btn-mini btn-primario" type="button" id="btn-rostro">Registrar rostro</button></div>` }] : [];
     abrirDialogo({
-      titulo: emp ? 'Editar empleado' : 'Nuevo empleado', campos: CAMPOS_EMPLEADO, valores: emp || {},
+      titulo: emp ? 'Editar empleado' : 'Nuevo empleado', campos: [...campoRostro, ...CAMPOS_EMPLEADO], valores: emp || {},
       alGuardar: async (d) => {
         if (d.codigo_biometrico) d.codigo_biometrico = String(d.codigo_biometrico).replace(/^0+(?=\d)/, '');
         d.arl_riesgo = +d.arl_riesgo;
@@ -898,6 +899,102 @@
       },
       alEliminar: emp ? async () => { await db.eliminar('empleados', emp.id); aviso('Empleado eliminado'); await cargarEmpleados(); pintarEmpleados(); invalidarDatos(); } : null,
     });
+    if (emp) {
+      db.listar('rostros', { eq: { empleado_id: emp.id } }).then((rs) => {
+        const el = $('#rostro-estado'); if (!el) return;
+        el.textContent = rs.length ? `Registrado (${rs.length} tomas)${emp.autoriza_biometria ? ` · autorizado el ${emp.autoriza_biometria}` : ''}` : 'Sin registrar';
+        $('#btn-rostro').textContent = rs.length ? 'Volver a registrar' : 'Registrar rostro';
+      }).catch(() => { const el = $('#rostro-estado'); if (el) el.textContent = 'No se pudo consultar'; });
+      $('#btn-rostro').addEventListener('click', () => { $('#dialogo').close(); registrarRostro(emp); });
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Registro del rostro: 3 tomas de frente y 2 con la cabeza girada.
+  // Solo se guarda la huella numérica del rostro, no la foto.
+  // ------------------------------------------------------------------
+  function dialogoRostro() {
+    let d = $('#dialogo-rostro');
+    if (d) return d;
+    d = document.createElement('dialog'); d.id = 'dialogo-rostro'; d.className = 'dialogo dialogo-rostro';
+    d.innerHTML = `<div class="rostro-caja">
+      <h2 id="ro-titulo">Registrar rostro</h2>
+      <div class="ro-visor" id="ro-visor"><video id="ro-video" autoplay muted playsinline></video><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-fondo" cx="50" cy="50" r="48"/><circle class="anillo" id="ro-anillo" cx="50" cy="50" r="48" stroke-dasharray="301.6" stroke-dashoffset="301.6"/></svg></div>
+      <p class="ro-msg" id="ro-msg">Preparando la cámara…</p>
+      <ol class="ro-pasos" id="ro-pasos"><li>Frente</li><li>Frente</li><li>Frente</li><li>Un lado</li><li>Otro lado</li></ol>
+      <label class="check-linea"><input type="checkbox" id="ro-autoriza"> La persona autorizó por escrito usar su rostro para el control de asistencia (Ley 1581 de 2012).</label>
+      <p class="error" id="ro-error" hidden></p>
+      <div class="dialogo-acciones"><button class="btn btn-peligro" type="button" id="ro-borrar" hidden>Borrar rostro</button><span class="espacio"></span><button class="btn btn-fantasma" type="button" id="ro-cerrar">Cerrar</button><button class="btn btn-primario" type="button" id="ro-empezar">Empezar</button></div>
+    </div>`;
+    document.body.appendChild(d);
+    return d;
+  }
+  async function registrarRostro(emp) {
+    const R = window.JornalRostro;
+    const dlg = dialogoRostro(); const q = (s) => dlg.querySelector(s);
+    let activo = true, tomas = [], lados = { a: false, b: false };
+    const msg = (t) => { q('#ro-msg').textContent = t; };
+    const err = (t) => { q('#ro-error').textContent = t; q('#ro-error').hidden = !t; };
+    const prog = () => { q('#ro-anillo').style.strokeDashoffset = String(301.6 * (1 - tomas.length / 5)); q('#ro-pasos').querySelectorAll('li').forEach((li, i) => li.classList.toggle('hecho', i < tomas.length)); };
+    q('#ro-titulo').textContent = `Registrar rostro · ${nombreEmpleado(emp)}`;
+    q('#ro-autoriza').checked = !!emp.autoriza_biometria; err(''); prog();
+    q('#ro-empezar').disabled = false; q('#ro-empezar').hidden = false;
+    const previas = await intentar(() => db.listar('rostros', { eq: { empleado_id: emp.id } })) || [];
+    q('#ro-borrar').hidden = !previas.length;
+    const cerrar = () => { activo = false; R && R.detener(); dlg.close(); };
+    q('#ro-cerrar').onclick = cerrar;
+    dlg.oncancel = (e) => { e.preventDefault(); cerrar(); };
+    q('#ro-borrar').onclick = () => intentar(async () => {
+      if (q('#ro-borrar').dataset.seguro !== '1') { q('#ro-borrar').dataset.seguro = '1'; q('#ro-borrar').textContent = '¿Seguro? Toca otra vez'; return; }
+      for (const r of previas) await db.eliminar('rostros', r.id);
+      await db.actualizar('empleados', emp.id, { autoriza_biometria: null });
+      aviso('Rostro borrado'); cerrar(); await cargarEmpleados();
+    });
+    dlg.showModal();
+    if (!R) { err('No se cargó el módulo de reconocimiento. Recarga la página.'); return; }
+    try { await R.camara(q('#ro-video')); msg('Cargando el reconocimiento (la primera vez tarda unos segundos)…'); await R.cargar(); }
+    catch (e) { err(e && e.name === 'NotAllowedError' ? 'Permite la cámara en el navegador y vuelve a intentar.' : (e.message || 'No se pudo abrir la cámara.')); return; }
+    msg('Pide a la persona que mire la cámara y toca Empezar.');
+    q('#ro-empezar').onclick = async () => {
+      if (!q('#ro-autoriza').checked) { err('Antes de registrar, confirma que la persona autorizó el uso de su rostro.'); return; }
+      err(''); q('#ro-empezar').hidden = true; tomas = []; lados = { a: false, b: false }; prog();
+      const video = q('#ro-video'); const inicio = Date.now();
+      while (activo && tomas.length < 5) {
+        if (Date.now() - inicio > 45000) { err('Se acabó el tiempo. Revisa la luz y vuelve a intentar.'); q('#ro-empezar').hidden = false; return; }
+        const ev = R.evaluar(await R.analizar(video), video.videoWidth, video.videoHeight);
+        if (!ev.listo || !ev.embedding) { msg(ev.mensaje || 'Mira la cámara'); await new Promise((r) => setTimeout(r, 120)); continue; }
+        const y = ev.yaw;
+        if (tomas.length && R.similitud(ev.embedding, tomas[0].e) < 0.5) { msg('Solo la persona que se está registrando frente a la cámara'); continue; }
+        if (tomas.length < 3) {
+          if (Math.abs(y) > 0.15) { msg('Mira directo a la cámara'); continue; }
+          tomas.push({ e: ev.embedding, pose: 'frente', q: ev.cara.faceScore || ev.cara.score }); prog(); msg('Bien, quieto…');
+          await new Promise((r) => setTimeout(r, 350)); continue;
+        }
+        msg(!lados.a && !lados.b ? 'Ahora gira un poco la cabeza hacia un lado' : 'Ahora un poco hacia el otro lado');
+        if (y > 0.18 && y < 0.6 && !lados.a) { lados.a = true; tomas.push({ e: ev.embedding, pose: 'lado_a', q: ev.cara.faceScore || ev.cara.score }); prog(); }
+        else if (y < -0.18 && y > -0.6 && !lados.b) { lados.b = true; tomas.push({ e: ev.embedding, pose: 'lado_b', q: ev.cara.faceScore || ev.cara.score }); prog(); }
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (!activo) return;
+      msg('Revisando que no esté registrado con otro nombre…');
+      const otros = (await intentar(() => db.listar('rostros', { eq: { empresa_id: emp.empresa_id } })) || []).filter((r) => r.empleado_id !== emp.id);
+      let parecido = null, max = 0;
+      for (const o of otros) for (const t of tomas.filter((x) => x.pose === 'frente')) { const sm = R.similitud(t.e, o.embedding); if (sm > max) { max = sm; parecido = o; } }
+      if (parecido && max >= 0.6) {
+        const otro = estado.empleados.find((e) => e.id === parecido.empleado_id);
+        err(`Este rostro se parece mucho al de ${otro ? nombreEmpleado(otro) : 'otra persona registrada'}. Si es la misma persona, borra uno de los dos registros.`);
+        q('#ro-empezar').hidden = false; return;
+      }
+      await intentar(async () => {
+        for (const r of previas) await db.eliminar('rostros', r.id);
+        await db.insertar('rostros', tomas.map((t) => ({ empresa_id: emp.empresa_id, empleado_id: emp.id, embedding: R.compacto(t.e), pose: t.pose, calidad: Math.round((t.q || 0) * 100) / 100 })));
+        await db.actualizar('empleados', emp.id, { autoriza_biometria: hoyLocal() });
+        await cargarEmpleados();
+        aviso(`Rostro de ${nombreEmpleado(emp)} registrado`);
+        msg('Listo. Ya puede marcar en la tablet.');
+        setTimeout(cerrar, 1200);
+      });
+    };
   }
   $('#buscar-empleado').addEventListener('input', () => pintarEmpleados());
   $('#filtro-empleados').addEventListener('change', () => pintarEmpleados());
@@ -1176,32 +1273,38 @@
         : !r.token_hash ? '<span class="chip chip-aviso">Falta la llave</span>'
         : vivo ? '<span class="chip chip-ok">Conectado</span>' : '<span class="chip chip-critico">Sin señal</span>';
       const i = r.info || {};
-      const datos = [r.ip && `${r.ip}:${r.puerto || 4370}`, i.modelo || r.modelo, i.usuarios != null && `${i.usuarios} usuarios`, i.huellas != null && `${i.huellas} huellas`].filter(Boolean).join(' · ');
+      const esTablet = r.tipo === 'tablet';
+      const datos = esTablet
+        ? ['Tablet con reconocimiento facial', r.sede_lat != null ? `sede fijada (radio ${r.sede_radio || 150} m)` : 'sede sin ubicar: fíjala desde la tablet'].join(' · ')
+        : [r.ip && `${r.ip}:${r.puerto || 4370}`, i.modelo || r.modelo, i.usuarios != null && `${i.usuarios} usuarios`, i.huellas != null && `${i.huellas} huellas`].filter(Boolean).join(' · ');
       return `<div class="reloj" data-reloj="${r.id}">
         <div class="reloj-cabeza"><strong>${esc(r.nombre)}</strong>${chip}</div>
         <p class="nota">${esc(datos || 'Sin datos del reloj todavía')}</p>
         <p class="nota">Último contacto: ${haceCuanto(r.ultimo_contacto)}${r.ultimo_evento ? ` · última marcación: ${esc(String(r.ultimo_evento).slice(0, 16).replace('T', ' '))}` : ''}</p>
         <div class="reloj-llave" hidden></div>
-        ${esAdmin() ? `<div class="acciones-fila">${r.token_hash ? `<button class="btn btn-mini btn-primario" type="button" data-usuarios-reloj="${r.id}">Usuarios del reloj</button>` : ''}<button class="btn btn-mini" type="button" data-llave="${r.id}">${r.token_hash ? 'Cambiar llave' : 'Generar llave'}</button><button class="btn btn-mini" type="button" data-activo="${r.id}">${r.activo ? 'Desactivar' : 'Activar'}</button>${r.activo ? '' : `<button class="btn btn-mini btn-peligro" type="button" data-borrar-reloj="${r.id}">Eliminar</button>`}</div>` : ''}
+        ${esAdmin() ? `<div class="acciones-fila">${r.token_hash && r.tipo !== 'tablet' ? `<button class="btn btn-mini btn-primario" type="button" data-usuarios-reloj="${r.id}">Usuarios del reloj</button>` : ''}<button class="btn btn-mini" type="button" data-llave="${r.id}">${r.token_hash ? 'Cambiar llave' : 'Generar llave'}</button><button class="btn btn-mini" type="button" data-activo="${r.id}">${r.activo ? 'Desactivar' : 'Activar'}</button>${r.activo ? '' : `<button class="btn btn-mini btn-peligro" type="button" data-borrar-reloj="${r.id}">Eliminar</button>`}</div>` : ''}
       </div>`;
     };
     abrirDialogo({
       titulo: `Relojes · ${emp.nombre}`,
       campos: [
         { tipo: 'texto', html: `<div class="ancho lista-relojes">${relojes.map(fila).join('') || '<p class="nota">Esta empresa todavía no tiene relojes conectados.</p>'}</div>
-          <p class="ancho nota">Para conectar un reloj: agrégalo aquí, genera su llave y en el PC de la empresa (el que está en la misma red del reloj) descarga y ejecuta el <a href="jornal-agente.zip" download>agente de Jornal</a>. Las marcaciones llegan en segundos.</p>` },
+          <p class="ancho nota"><b>Reloj de huella:</b> agrégalo, genera su llave y en el PC de la empresa (en la misma red del reloj) ejecuta el <a href="jornal-agente.zip" download>agente de Jornal</a>.<br><b>Tablet con rostro:</b> agrégala como tablet, genera su llave y abre en la tablet el enlace que te da Jornal. Los rostros se registran en Empleados.</p>` },
         ...(esAdmin() ? [
-          { tipo: 'texto', html: '<h3 class="ancho">Agregar reloj</h3>' },
+          { tipo: 'texto', html: '<h3 class="ancho">Agregar reloj o tablet</h3>' },
+          { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', opciones: [['reloj', 'Reloj de huella (ZKTeco)'], ['tablet', 'Tablet con reconocimiento facial']] },
           { nombre: 'nombre', etiqueta: 'Nombre', requerido: true, defecto: relojes.length ? '' : 'Reloj principal' },
-          { nombre: 'ip', etiqueta: 'IP en la red de la empresa', defecto: '' },
+          { nombre: 'ubicacion', etiqueta: 'Sede o lugar (ej. Entrada personal)', defecto: '' },
+          { nombre: 'ip', etiqueta: 'IP en la red (solo reloj)', defecto: '' },
           { nombre: 'puerto', etiqueta: 'Puerto', tipo: 'number', defecto: 4370 },
         ] : []),
       ],
       textoGuardar: esAdmin() ? 'Agregar reloj' : 'Cerrar',
       alGuardar: async (d) => {
         if (!esAdmin()) return;
-        await db.insertar('dispositivos', [{ empresa_id: emp.id, nombre: d.nombre, ip: d.ip, puerto: d.puerto || 4370, marca: 'ZKTeco', modo: 'pull', activo: true }]);
-        aviso('Reloj agregado. Ahora genera su llave.');
+        const tablet = d.tipo === 'tablet';
+        await db.insertar('dispositivos', [{ empresa_id: emp.id, nombre: d.nombre, ubicacion: d.ubicacion, tipo: tablet ? 'tablet' : 'reloj', ip: tablet ? null : d.ip, puerto: tablet ? null : (d.puerto || 4370), marca: tablet ? 'Tablet' : 'ZKTeco', modo: tablet ? 'push' : 'pull', activo: true }]);
+        aviso(tablet ? 'Tablet agregada. Ahora genera su llave.' : 'Reloj agregado. Ahora genera su llave.');
         setTimeout(() => verRelojes(emp), 50);
       },
     });
@@ -1210,12 +1313,16 @@
       if (r.token_hash && b.dataset.seguro !== '1') { b.dataset.seguro = '1'; b.textContent = '¿Seguro? El agente actual dejará de enviar. Toca otra vez'; return; }
       const llave = await db.rpc('generar_llave_dispositivo', { p_dispositivo: r.id });
       const caja = b.closest('.reloj').querySelector('.reloj-llave');
-      caja.innerHTML = `<label>Llave del reloj (solo se muestra esta vez; pégala en el agente)</label>
-        <div class="llave-fila"><input type="text" readonly class="mono" value="${esc(llave)}"><button class="btn btn-mini btn-primario" type="button">Copiar</button></div>`;
+      const valor = r.tipo === 'tablet' ? new URL('marcar.html', location.href).href.split('?')[0] + '#llave=' + llave : llave;
+      caja.innerHTML = r.tipo === 'tablet'
+        ? `<label>Enlace de la tablet (solo se muestra esta vez). Ábrelo en la tablet con Chrome; queda configurada sola.</label>
+          <div class="llave-fila"><input type="text" readonly class="mono" value="${esc(valor)}"><button class="btn btn-mini btn-primario" type="button">Copiar</button></div>`
+        : `<label>Llave del reloj (solo se muestra esta vez; pégala en el agente)</label>
+          <div class="llave-fila"><input type="text" readonly class="mono" value="${esc(valor)}"><button class="btn btn-mini btn-primario" type="button">Copiar</button></div>`;
       caja.hidden = false; b.remove();
       const inp = caja.querySelector('input'); inp.select();
       caja.querySelector('button').addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(llave); aviso('Llave copiada'); } catch (e) { inp.select(); aviso('Selecciónala y cópiala con Ctrl+C'); }
+        try { await navigator.clipboard.writeText(valor); aviso(r.tipo === 'tablet' ? 'Enlace copiado' : 'Llave copiada'); } catch (e) { inp.select(); aviso('Selecciónalo y cópialo con Ctrl+C'); }
       });
     })));
     $$('#dialogo [data-activo]').forEach((b) => b.addEventListener('click', () => intentar(async () => {

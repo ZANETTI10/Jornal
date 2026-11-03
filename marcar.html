@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://klsomxbzefbqugotglmh.supabase.co https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a0f16">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Jornal · Marcación</title>
+<style>
+@font-face { font-family: "Sora"; src: url("sora.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+:root {
+  --fondo: #0a0f16; --panel: #111823; --panel-2: #17202d; --linea: #222e3f; --tinta: #e8eef6; --suave: #9babbf;
+  --sello: #3ecbdf; --sello-fuerte: #7fdfee; --sello-suave: #0f2c36; --ok: #62d69c; --ok-suave: #11301f;
+  --aviso: #f3c264; --critico: #ff9389; --critico-suave: #3d1a17;
+  --titulo: "Sora", system-ui, sans-serif; --texto: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: radial-gradient(1100px 600px at 50% -15%, #12303a 0%, transparent 65%), var(--fondo); color: var(--tinta); font: 18px/1.45 var(--texto); overflow: hidden; -webkit-user-select: none; user-select: none; }
+[hidden] { display: none !important; }
+button { font: inherit; }
+.pantalla { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; padding: max(16px, env(safe-area-inset-top)) 24px max(16px, env(safe-area-inset-bottom)); }
+
+/* Barra superior */
+.arriba { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.marca { display: flex; align-items: center; gap: 12px; background: none; border: 0; color: inherit; padding: 0; cursor: default; }
+.marca-sello { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--sello); background: var(--sello-suave); border: 1px solid var(--sello); }
+.marca strong { display: block; font: 600 1.15rem/1.1 var(--titulo); text-align: left; }
+.marca small { color: var(--suave); font-size: 0.85rem; }
+.reloj { text-align: right; }
+.reloj b { display: block; font: 600 2.6rem/1 var(--titulo); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.reloj span { color: var(--suave); font-size: 0.95rem; }
+
+/* Centro: cámara */
+.centro { display: grid; place-items: center; align-content: center; gap: 22px; min-height: 0; }
+.visor { position: relative; width: min(62vmin, 460px); aspect-ratio: 1; }
+.visor video { position: absolute; inset: 7%; width: 86%; height: 86%; object-fit: cover; border-radius: 50%; transform: scaleX(-1); background: #05080c; }
+.visor svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.anillo-fondo { fill: none; stroke: var(--linea); stroke-width: 3.2; }
+.anillo { fill: none; stroke: var(--sello); stroke-width: 3.4; stroke-linecap: round; transition: stroke-dashoffset 0.25s ease, stroke 0.2s; }
+.visor.ok .anillo { stroke: var(--ok); }
+.visor.mal .anillo { stroke: var(--critico); }
+.guia { position: absolute; inset: 0; display: grid; place-items: end center; padding-bottom: 9%; pointer-events: none; }
+.flecha { width: 24%; opacity: 0; transition: opacity 0.2s; color: var(--sello-fuerte); filter: drop-shadow(0 0 12px rgba(62, 203, 223, 0.6)); }
+.girando .flecha { opacity: 0.8; animation: vaiven 1.6s ease-in-out infinite; }
+@keyframes vaiven { 0%, 100% { transform: translateX(-38%); } 50% { transform: translateX(38%); } }
+.mensaje { text-align: center; display: grid; gap: 6px; max-width: 640px; }
+.mensaje h1 { margin: 0; font: 600 clamp(1.6rem, 4.2vmin, 2.4rem)/1.2 var(--titulo); letter-spacing: -0.01em; }
+.mensaje p { margin: 0; color: var(--suave); font-size: 1.05rem; }
+.pasos { display: flex; gap: 10px; justify-content: center; list-style: none; margin: 0; padding: 0; }
+.pasos li { font-size: 0.85rem; color: var(--suave); padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--linea); }
+.pasos li.hecho { color: var(--ok); border-color: #1f5a3c; background: var(--ok-suave); }
+.pasos li.actual { color: var(--sello-fuerte); border-color: var(--sello); background: var(--sello-suave); }
+
+/* Barra inferior */
+.abajo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--suave); font-size: 0.9rem; }
+.estado { display: inline-flex; align-items: center; gap: 8px; }
+.punto { width: 9px; height: 9px; border-radius: 50%; background: var(--suave); }
+.punto.ok { background: var(--ok); } .punto.mal { background: var(--critico); } .punto.aviso { background: var(--aviso); }
+
+/* Resultado */
+.resultado { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 9, 14, 0.86); backdrop-filter: blur(6px); z-index: 10; padding: 24px; }
+.tarjeta { width: min(560px, 100%); background: var(--panel); border: 1px solid var(--linea); border-radius: 22px; padding: 34px 30px; text-align: center; display: grid; gap: 10px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); animation: entra 0.28s ease-out; }
+@keyframes entra { from { transform: translateY(14px) scale(0.98); opacity: 0; } }
+.icono { width: 84px; height: 84px; border-radius: 50%; margin: 0 auto 6px; display: grid; place-items: center; background: var(--ok-suave); color: var(--ok); }
+.icono svg { width: 46px; height: 46px; }
+.tarjeta.mal .icono { background: var(--critico-suave); color: var(--critico); }
+.tarjeta .tipo { font: 600 1rem var(--texto); color: var(--ok); letter-spacing: 0.02em; }
+.tarjeta.mal .tipo { color: var(--critico); }
+.tarjeta h2 { margin: 0; font: 600 clamp(1.8rem, 5vmin, 2.6rem)/1.15 var(--titulo); }
+.tarjeta .hora { font: 600 3.2rem/1 var(--titulo); font-variant-numeric: tabular-nums; color: var(--sello-fuerte); }
+.datos { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 6px; }
+.dato { background: var(--panel-2); border: 1px solid var(--linea); border-radius: 999px; padding: 6px 14px; font-size: 0.92rem; }
+.dato.mal { color: var(--critico); border-color: #6a2b26; }
+
+/* Configuración */
+.config { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 20; background: var(--fondo); }
+.caja { width: min(520px, 100%); background: var(--panel); border: 1px solid var(--linea); border-radius: 18px; padding: 28px; display: grid; gap: 14px; }
+.caja h2 { margin: 0; font: 600 1.4rem var(--titulo); }
+.caja p { margin: 0; color: var(--suave); font-size: 0.95rem; }
+.caja label { font-size: 0.85rem; color: var(--suave); font-weight: 600; }
+.caja input, .caja select { width: 100%; font: inherit; font-size: 1rem; color: var(--tinta); background: var(--fondo); border: 1px solid #3a4a60; border-radius: 10px; padding: 12px; }
+.caja input:focus, .caja select:focus { outline: 3px solid #ffd166; outline-offset: 2px; }
+.btn { min-height: 52px; border-radius: 12px; border: 1px solid #3a4a60; background: var(--panel-2); color: var(--tinta); font-weight: 600; padding: 12px 18px; cursor: pointer; }
+.btn-primario { background: var(--sello); border-color: var(--sello); color: #04181d; }
+.btn:disabled { opacity: 0.5; }
+.error { color: var(--critico); background: var(--critico-suave); border-radius: 10px; padding: 10px 12px; font-size: 0.92rem; }
+.fila { display: flex; gap: 10px; flex-wrap: wrap; }
+.fila .btn { flex: 1 1 auto; }
+
+@media (max-width: 700px), (max-height: 560px) {
+  .reloj b { font-size: 1.9rem; }
+  .marca small { display: none; }
+  .visor { width: min(70vmin, 360px); }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="pantalla" id="kiosco" aria-live="polite">
+  <header class="arriba">
+    <button class="marca" id="logo" type="button" aria-label="Jornal. Toca cinco veces para la configuración">
+      <span class="marca-sello" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9a6 6 0 0 1 12 0v3"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0V13c0 2.5-.6 4.6-1.7 6.5"/><path d="M12 10v3.5c0 2-.5 3.8-1.6 5.3"/><path d="M6 13c0 2-.3 3.5-1 5"/><path d="M18 15.5c-.1 1.2-.3 2.3-.7 3.5"/></svg></span>
+      <span><strong id="empresa">Jornal</strong><small id="sede">Marcación con rostro</small></span>
+    </button>
+    <div class="reloj"><b id="hora">--:--</b><span id="fecha"></span></div>
+  </header>
+
+  <section class="centro">
+    <div class="visor" id="visor">
+      <video id="video" autoplay muted playsinline></video>
+      <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-fondo" cx="50" cy="50" r="48"/><circle class="anillo" id="anillo" cx="50" cy="50" r="48" stroke-dasharray="301.6" stroke-dashoffset="301.6"/></svg>
+      <div class="guia" aria-hidden="true"><svg class="flecha" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6 4 12l6 6M38 6l6 6-6 6M4 12h40"/></svg></div>
+    </div>
+    <div class="mensaje">
+      <h1 id="titulo">Preparando la cámara…</h1>
+      <p id="detalle">La primera vez tarda unos segundos mientras se cargan los modelos.</p>
+    </div>
+    <ol class="pasos" id="pasos" aria-label="Pasos">
+      <li data-paso="1">1 · Mira al frente</li>
+      <li data-paso="2">2 · Gira a un lado</li>
+      <li data-paso="3">3 · Gira al otro</li>
+    </ol>
+  </section>
+
+  <footer class="abajo">
+    <span class="estado"><span class="punto" id="punto-gps"></span><span id="txt-gps">Buscando ubicación…</span></span>
+    <span class="estado"><span class="punto" id="punto-red"></span><span id="txt-red">Conectando…</span></span>
+  </footer>
+</main>
+
+<div class="resultado" id="resultado" hidden>
+  <div class="tarjeta" id="tarjeta" role="status">
+    <div class="icono" id="icono"></div>
+    <span class="tipo" id="r-tipo"></span>
+    <h2 id="r-nombre"></h2>
+    <div class="hora" id="r-hora"></div>
+    <div class="datos" id="r-datos"></div>
+  </div>
+</div>
+
+<div class="config" id="config" hidden>
+  <form class="caja" id="form-config">
+    <h2>Configurar esta tablet</h2>
+    <p>En Jornal ve a Ajustes → Empresas → Relojes, agrega una <b>tablet</b>, genera su llave y pégala aquí. También puedes abrir directamente el enlace que te da Jornal.</p>
+    <label for="cfg-llave">Llave de la tablet</label>
+    <input id="cfg-llave" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="jrn_…">
+    <div id="cfg-sede-bloque" hidden>
+      <p id="cfg-sede-txt"></p>
+      <label for="cfg-radio">Radio permitido alrededor de la sede</label>
+      <select id="cfg-radio"><option value="100">100 metros</option><option value="150" selected>150 metros</option><option value="300">300 metros</option><option value="600">600 metros</option></select>
+      <div class="fila"><button class="btn" type="button" id="cfg-sede">Usar mi ubicación actual como la sede</button></div>
+    </div>
+    <p class="error" id="cfg-error" hidden></p>
+    <div class="fila">
+      <button class="btn" type="button" id="cfg-cancelar">Cerrar</button>
+      <button class="btn btn-primario" type="submit">Guardar y empezar</button>
+    </div>
+  </form>
+</div>
+
+<script src="config.js?v=20261103a"></script>
+<script src="rostro.js?v=20261103a"></script>
+<script src="marcar.js?v=20261103a"></script>
+</body>
+</html>

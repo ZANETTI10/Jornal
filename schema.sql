@@ -611,3 +611,30 @@ create policy horarios_quitar on public.horarios for delete to authenticated usi
 -- 17. Áreas (cocina, servicio, host…) por empleado y por día de horario (2026-10-22)
 alter table public.empleados add column if not exists area text;
 alter table public.horarios add column if not exists area text;
+
+-- 18. Marcación con rostro desde tablet (2026-11-03)
+alter table public.dispositivos add column if not exists tipo text not null default 'reloj';   -- 'reloj' | 'tablet'
+alter table public.dispositivos add column if not exists sede_lat double precision;
+alter table public.dispositivos add column if not exists sede_lon double precision;
+alter table public.dispositivos add column if not exists sede_radio int not null default 150;
+alter table public.marcaciones add column if not exists metodo text;                -- 'rostro' cuando viene de la tablet
+alter table public.marcaciones add column if not exists lat double precision;
+alter table public.marcaciones add column if not exists lon double precision;
+alter table public.marcaciones add column if not exists precision_m real;
+alter table public.marcaciones add column if not exists distancia_m real;
+alter table public.marcaciones add column if not exists fuera_zona boolean;
+alter table public.marcaciones add column if not exists similitud real;
+alter table public.empleados add column if not exists autoriza_biometria date;      -- fecha de la autorización (Ley 1581)
+create table if not exists public.rostros (
+  id           bigint generated always as identity primary key,
+  empresa_id   uuid not null references public.empresas(id) on delete cascade,
+  empleado_id  uuid not null references public.empleados(id) on delete cascade,
+  embedding    real[] not null,          -- huella numérica del rostro (no es la foto)
+  pose         text, calidad real,
+  creado_por   uuid default auth.uid(),
+  creado_en    timestamptz not null default now()
+);
+create index if not exists idx_rostros_empresa on public.rostros(empresa_id);
+alter table public.rostros enable row level security;
+create policy rostros_staff on public.rostros for all to authenticated using (public.es_staff()) with check (public.es_staff());
+create policy rostros_empresa on public.rostros for all to authenticated using (public.puede_ver_empresa(empresa_id)) with check (public.puede_ver_empresa(empresa_id));
