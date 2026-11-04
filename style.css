@@ -138,6 +138,11 @@ select:disabled { opacity: 1; background: transparent !important; border-color: 
 .pestanas button.activa { color: var(--sello-fuerte); background: var(--sello-suave); font-weight: 600; }
 .pestanas button.activa::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--sello); }
 .pestanas .separa { margin-top: auto; }
+.ir-marcar { display: flex; align-items: center; gap: 12px; font: 600 0.95rem var(--fuente); color: var(--sello-tinta); background: var(--sello); border-radius: var(--r-s); padding: 10px 12px; min-height: 44px; text-decoration: none; margin-bottom: 8px; }
+.ir-marcar svg { width: 20px; height: 20px; flex: none; }
+.ir-marcar:hover { background: var(--sello-fuerte); }
+.btn-marcar-login { display: flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none; margin-top: 4px; }
+.btn-marcar-login svg { width: 20px; height: 20px; }
 
 .subnav { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px; background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--r); width: fit-content; max-width: 100%; }
 .subnav button { font: 600 0.9rem var(--fuente); color: var(--tinta-suave); background: none; border: 0; border-radius: var(--r-s); padding: 6px 14px; min-height: 40px; cursor: pointer; white-space: nowrap; }
@@ -346,6 +351,8 @@ select:disabled { opacity: 1; background: transparent !important; border-color: 
   .pestanas button.activa { background: none; color: var(--sello-fuerte); }
   .pestanas button.activa::before { left: 22%; right: 22%; top: 0; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
   .pestanas .separa { margin-top: 0; }
+  .ir-marcar { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; padding: 7px 2px; min-height: var(--alto-nav); font-size: 0.68rem; border-radius: 0; margin: 0; background: none; color: var(--sello-fuerte); }
+  .ir-marcar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   .aviso { bottom: calc(var(--alto-nav) + 16px + env(safe-area-inset-bottom, 0px)); }
   .campo { max-width: none; flex: 1 1 140px; }
   .acciones { margin-left: 0; width: 100%; }
