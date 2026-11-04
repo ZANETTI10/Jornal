@@ -296,34 +296,70 @@
   // Factor que se paga ADEMÁS del salario por cada hora del concepto.
   // extrasEnTiempo: la empresa compensa las horas extra con tiempo libre; de esas horas
   // solo se pagan los recargos (nocturno y dominical/festivo), no la hora ni el 25 %/75 %.
-  function factorConcepto(c, p, extrasEnTiempo) {
+  // recargoUnico: política de la empresa que paga TODOS los recargos (nocturno, dominical,
+  // festivo y sus combinaciones) con un mismo porcentaje, p. ej. 35 %.
+  function factorConcepto(c, p, extrasEnTiempo, recargoUnico = null) {
+    const u = recargoUnico != null;
+    const rn = u ? recargoUnico : p.recargo_nocturno, rd = u ? recargoUnico : p.recargo_dominical;
+    const rnd = u ? recargoUnico : p.recargo_nocturno + p.recargo_dominical;
     if (extrasEnTiempo) {
       switch (c) {
         case 'HED': return 0;
-        case 'HEN': return p.recargo_nocturno;
-        case 'HEDDF': return p.recargo_dominical;
-        case 'HENDF': return p.recargo_nocturno + p.recargo_dominical;
+        case 'HEN': return rn;
+        case 'HEDDF': return rd;
+        case 'HENDF': return rnd;
       }
     }
     switch (c) {
       case 'ORD': return 0;
-      case 'RN': return p.recargo_nocturno;
-      case 'RDF': return p.recargo_dominical;
-      case 'RNDF': return p.recargo_nocturno + p.recargo_dominical;
+      case 'RN': return rn;
+      case 'RDF': return rd;
+      case 'RNDF': return rnd;
       case 'HED': return 1 + p.extra_diurna;
       case 'HEN': return 1 + p.extra_nocturna;
-      case 'HEDDF': return 1 + p.extra_diurna + p.recargo_dominical;
-      case 'HENDF': return 1 + p.extra_nocturna + p.recargo_dominical;
+      case 'HEDDF': return 1 + p.extra_diurna + rd;
+      case 'HENDF': return 1 + p.extra_nocturna + rd;
     }
     return 0;
   }
   // Horas mensuales para el valor de la hora: jornada semanal × 30/6
   const horasMes = (p) => p.jornada_semanal * 5;
 
-  function clasificarTurnos(turnos, empleado, parametros, extrasEnTiempo = false) {
+  // ------------------------------------------------------------------
+  // Reglas propias de cada empresa (parámetros de la empresa)
+  //   jornada_semanal: jornada pactada, nunca mayor que la legal
+  //   recargo_unico:   mismo % para todos los recargos (null = los de ley)
+  //   forma_pago:      mensual (salario fijo) · dia (jornal por día trabajado) · hora
+  //   almuerzo_min:    minutos que se descuentan de turnos de más de almuerzo_desde_h horas
+  // ------------------------------------------------------------------
+  const FORMAS_PAGO = { mensual: 'Salario mensual fijo', dia: 'Por día trabajado (jornal)', hora: 'Por hora trabajada' };
+  function reglasEmpresa(empresa) {
+    const e = empresa || {};
+    return {
+      jornada: +e.jornada_semanal || null,
+      recargoUnico: e.recargo_unico === null || e.recargo_unico === undefined || e.recargo_unico === '' ? null : +e.recargo_unico,
+      extrasEnTiempo: !!e.extras_en_tiempo,
+      formaPago: e.forma_pago || 'mensual',
+      almuerzoMin: +e.almuerzo_min || 0,
+      almuerzoDesde: (+e.almuerzo_desde_h || 6) * 60,
+    };
+  }
+  const formaPagoDe = (empleado, empresa) => (empleado && FORMAS_PAGO[empleado.forma_pago] ? empleado.forma_pago : reglasEmpresa(empresa).formaPago);
+  // Parámetro del día con la jornada pactada por la empresa (si es menor que la legal)
+  function conJornada(p, reglas) { return reglas && reglas.jornada && reglas.jornada < p.jornada_semanal ? { ...p, jornada_semanal: reglas.jornada } : p; }
+  // Valor de una hora ordinaria según cómo se le paga a la persona
+  function valorHora(empleado, forma, p) {
+    const s = +empleado.salario, dias = +empleado.dias_laborales_semana || 6;
+    if (forma === 'hora') return s;
+    if (forma === 'dia') return s / (p.jornada_semanal / dias);
+    return s / horasMes(p);
+  }
+
+  function clasificarTurnos(turnos, empleado, parametros, extrasEnTiempo = false, empresa = null) {
+    const reglas = { ...reglasEmpresa(empresa), extrasEnTiempo: extrasEnTiempo || reglasEmpresa(empresa).extrasEnTiempo };
+    const forma = formaPagoDe(empleado, empresa);
     const porDia = {};                 // fecha → { minutos por concepto, valor }
     const minutosPorFecha = {};        // minutos trabajados acumulados por día del turno
-    const salario = +empleado.salario;
     const integral = empleado.tipo_salario === 'integral';
     const diasSemana = +empleado.dias_laborales_semana || 6;
 
@@ -331,7 +367,7 @@
     Object.keys(CONCEPTOS).forEach((c) => { horas[c] = 0; valores[c] = 0; });
 
     for (const t of turnos) {
-      const p = parametroVigente(parametros, t.fecha);
+      const p = conJornada(parametroVigente(parametros, t.fecha), reglas);
       const limiteDia = (p.jornada_semanal / diasSemana) * 60;     // minutos ordinarios por día
       const dia = (porDia[t.fecha] = porDia[t.fecha] || { fecha: t.fecha, turnos: [], minutos: {}, valor: 0, festivo: null, dominical: false });
       dia.turnos.push(`${t.entrada.slice(11, 16)}–${t.salida.slice(11, 16)}`);
@@ -342,7 +378,7 @@
       let cursor = aFecha(t.entrada);
       for (let k = 0; k < t.minutos; k++, cursor = new Date(cursor.getTime() + 60000)) {
         const isoMin = isoDia(cursor);
-        const pm = parametroVigente(parametros, isoMin);
+        const pm = conJornada(parametroVigente(parametros, isoMin), reglas);
         const minDelDia = cursor.getUTCHours() * 60 + cursor.getUTCMinutes();
         const nocturno = minDelDia >= pm._iniNoc || minDelDia < pm._finNoc;
         const domFest = esDominicalOFestivo(isoMin);
@@ -355,7 +391,7 @@
         horas[c] += 1 / 60;
         if (!integral) {
           // el valor de la hora depende de la jornada vigente ese día (44 h → 220 h/mes, 42 h → 210 h/mes)
-          const v = (salario / horasMes(pm) / 60) * factorConcepto(c, pm, extrasEnTiempo);
+          const v = (valorHora(empleado, forma, pm) / 60) * factorConcepto(c, pm, reglas.extrasEnTiempo, reglas.recargoUnico);
           dia.valor += v;
           valores[c] += v;
         }
@@ -400,9 +436,10 @@
   // Liquidación de un empleado en un periodo
   // ------------------------------------------------------------------
   function liquidarEmpleado({ empleado, empresa, marcaciones = [], novedades = [], parametros, inicio, fin }) {
-    const p = parametroVigente(parametros, fin);
-    const salario = +empleado.salario;
-    const integral = empleado.tipo_salario === 'integral';
+    const reglas = reglasEmpresa(empresa);
+    const p = conJornada(parametroVigente(parametros, fin), reglas);
+    const forma = formaPagoDe(empleado, empresa);
+    const integral = forma === 'mensual' && empleado.tipo_salario === 'integral';
 
     // Días laborados dentro del periodo según ingreso y retiro
     const desde = empleado.fecha_ingreso > inicio ? empleado.fecha_ingreso : inicio;
@@ -419,24 +456,36 @@
     // nocturnos; solo cuentan los turnos que EMPIEZAN dentro del periodo.
     const emp = emparejarMarcaciones(marcaciones);
     const enPeriodo = (f) => f >= desde && f <= hasta;
-    const turnos = emp.turnos.filter((t) => enPeriodo(t.fecha));
+    // Descuento de almuerzo en turnos largos (se quita del final del turno)
+    const turnos = emp.turnos.filter((t) => enPeriodo(t.fecha)).map((t) => (reglas.almuerzoMin && t.minutos > reglas.almuerzoDesde
+      ? { ...t, minutos: t.minutos - reglas.almuerzoMin, almuerzo: reglas.almuerzoMin } : t));
     const inconsistencias = emp.inconsistencias.filter((x) => enPeriodo(x.fecha));
-    const extrasEnTiempo = !!(empresa && empresa.extras_en_tiempo);
-    const horas = clasificarTurnos(turnos, empleado, parametros, extrasEnTiempo);
+    const extrasEnTiempo = reglas.extrasEnTiempo;
+    const horas = clasificarTurnos(turnos, empleado, parametros, extrasEnTiempo, empresa);
 
+    // Salario mensual equivalente (para auxilio de transporte, aportes y topes)
+    const vh = valorHora(empleado, forma, p);
+    const salario = forma === 'mensual' ? +empleado.salario : redondear(vh * horasMes(p));
     const salarioDia = salario / 30;
-    const basico = redondear(salarioDia * diasSalario);
+    // Días con al menos un turno y horas base trabajadas (para pago por día u hora)
+    const diasTrabajados = horas.dias.length;
+    const horasBase = ['ORD', 'RN', 'RDF', 'RNDF'].reduce((s, c) => s + horas.horas[c], 0);
+    let basico, textoBasico;
+    if (forma === 'dia') { basico = redondear(+empleado.salario * diasTrabajados); textoBasico = `Jornales (${diasTrabajados} días trabajados)`; }
+    else if (forma === 'hora') { basico = redondear(vh * horasBase); textoBasico = `Horas trabajadas (${Math.round(horasBase * 100) / 100} h)`; }
+    else { basico = redondear(salarioDia * diasSalario); textoBasico = `Salario básico (${diasSalario} días)`; }
     const vacaciones = redondear(salarioDia * diasVacaciones);
     // Incapacidad de origen común: 66,67 % del salario, nunca menos de un SMMLV diario
     const incapacidad = redondear(Math.max(salarioDia * 0.6667, p.smmlv / 30) * diasIncapacidad);
     const tieneAuxilio = !integral && empleado.auxilio_transporte !== false && salario <= 2 * p.smmlv;
-    const auxilio = tieneAuxilio ? redondear((p.auxilio_transporte / 30) * diasSalario) : 0;
+    const diasAuxilio = forma === 'mensual' ? diasSalario : Math.min(diasTrabajados, diasSalario);
+    const auxilio = tieneAuxilio ? redondear((p.auxilio_transporte / 30) * diasAuxilio) : 0;
     const recargos = Object.values(horas.valores).reduce((s, v) => s + v, 0);
     const bonifSalarial = sumaNov('bonificacion_salarial', 'valor');
     const bonifNoSalarial = sumaNov('bonificacion_no_salarial', 'valor');
 
     const devengos = [
-      { concepto: `Salario básico (${diasSalario} días)`, valor: basico },
+      { concepto: textoBasico, valor: basico },
       ...Object.entries(horas.valores).filter(([, v]) => v > 0).map(([c, v]) => ({
         concepto: extrasEnTiempo && EXTRAS_C.includes(c)
           ? `Recargo de ${CONCEPTOS[c].nombre.toLowerCase()} (${horas.horas[c]} h; la hora se compensa en tiempo)`
@@ -497,7 +546,8 @@
       documento: empleado.documento, codigo_biometrico: empleado.codigo_biometrico,
       nombre: `${empleado.nombres} ${empleado.apellidos || ''}`.trim(),
       cargo: empleado.cargo || '',
-      salario,
+      salario, forma_pago: forma, valor_pago: +empleado.salario, dias_trabajados: diasTrabajados,
+      medio_pago: empleado.medio_pago || (empresa && empresa.medio_pago) || 'transferencia',
       dias: diasContrato,
       horas: horas.horas,
       valores: horas.valores,
@@ -539,7 +589,7 @@
     CONCEPTOS, aFecha, isoDia, isoHora, sumarDias, dias360,
     domingoPascua, festivosColombia, nombreFestivo, esDominicalOFestivo,
     parametroVigente, leerArchivoBiometrico, leerFilasBiometrico, emparejarMarcaciones, clasificarTurnos,
-    liquidarEmpleado, liquidarPeriodo, horasMes,
+    liquidarEmpleado, liquidarPeriodo, horasMes, FORMAS_PAGO, reglasEmpresa, formaPagoDe, factorConcepto,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.JornalCalc = api;

@@ -137,7 +137,7 @@
           d.distancia != null ? `<span class="dato ${d.fuera_zona ? 'mal' : ''}">${d.fuera_zona ? 'Fuera de la sede' : 'En la sede'} · ${d.distancia} m</span>` : '<span class="dato">Sin ubicación</span>'],
       });
     } else {
-      await tarjeta({ ok: false, tipo: 'No se registró', titulo: d.mensaje || 'Intenta de nuevo', datos: ['<span class="dato">Si no estás registrado, toca «Agregar persona».</span>'] });
+      await tarjeta({ ok: false, tipo: 'No se registró', titulo: d.mensaje || 'Intenta de nuevo', datos: [(d.motivo === 'no_reconocido' || d.motivo === 'sin_registros') && '<span class="dato">Si no estás registrado, toca «Agregar persona».</span>'] });
     }
   }
 

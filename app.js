@@ -657,7 +657,17 @@
         [enTiempo ? 'Recargos pagados de esas horas' : 'Valor pagado']: e.valores.HED + e.valores.HEN + e.valores.HEDDF + e.valores.HENDF,
       };
     }).filter((x) => x['Total horas extra'] > 0).sort((a, b) => b['Total horas extra'] - a['Total horas extra']);
+    const empresaPago = empresaActual() || {};
+    const MEDIO = Object.fromEntries(MEDIOS_PAGO);
+    const pagos = L.empleados.map((e) => {
+      const f = estado.empleados.find((x) => x.id === e.empleado_id) || {};
+      return {
+        Documento: e.documento, Empleado: e.nombre, 'Forma de pago': FORMAS_TXT[e.forma_pago] || '', 'Medio de pago': MEDIO[f.medio_pago || empresaPago.medio_pago || 'transferencia'] || '',
+        Banco: f.banco || '', 'Tipo de cuenta': f.tipo_cuenta || '', 'Cuenta o celular': f.numero_cuenta || '', 'Neto a pagar': e.neto,
+      };
+    });
     const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(pagos), 'Pagos');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(reporteExtras.length ? reporteExtras : [{ Empleado: 'Sin horas extra en el periodo' }]), 'Horas extra');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(resumen), 'Resumen');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(conceptos), 'Conceptos');
@@ -824,7 +834,8 @@
       const id = 'f-' + c.nombre; const v = valores[c.nombre] ?? c.defecto ?? '';
       if (c.tipo === 'check') return `<div class="check ${c.ancho ? 'ancho' : ''}"><input id="${id}" type="checkbox" ${v ? 'checked' : ''}><label for="${id}">${c.etiqueta}</label></div>`;
       if (c.tipo === 'select') return `<div class="${c.ancho ? 'ancho' : ''}"><label for="${id}">${c.etiqueta}</label><select id="${id}">${c.opciones.map(([val, txt]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select></div>`;
-      return `<div class="${c.ancho ? 'ancho' : ''}"><label for="${id}">${c.etiqueta}</label><input id="${id}" type="${c.tipo || 'text'}" value="${esc(v)}" ${c.requerido ? 'required' : ''} ${c.paso ? `step="${c.paso}"` : ''}></div>`;
+      const lista = c.lista && c.lista.length ? `<datalist id="dl-${c.nombre}">${c.lista.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : '';
+      return `<div class="${c.ancho ? 'ancho' : ''}"><label for="${id}">${c.etiqueta}</label><input id="${id}" type="${c.tipo || 'text'}" value="${esc(v)}" ${c.requerido ? 'required' : ''} ${c.paso ? `step="${c.paso}"` : ''} ${c.min != null ? `min="${c.min}"` : ''} ${c.max != null ? `max="${c.max}"` : ''} ${lista ? `list="dl-${c.nombre}"` : ''} ${c.ayuda ? `placeholder="${esc(c.ayuda)}"` : ''}>${lista}${c.nota ? `<span class="sub">${c.nota}</span>` : ''}</div>`;
     }).join('');
     $('#dialogo').showModal();
   }
@@ -858,13 +869,27 @@
   // ------------------------------------------------------------------
   // Empleados
   // ------------------------------------------------------------------
+  const MEDIOS_PAGO = [['transferencia', 'Transferencia bancaria'], ['billetera', 'Nequi / Daviplata'], ['efectivo', 'Efectivo'], ['cheque', 'Cheque']];
+  const FORMAS_TXT = { mensual: 'Salario mensual fijo', dia: 'Por día trabajado (jornal)', hora: 'Por hora trabajada' };
+  // Campos del empleado con las áreas, cargos y forma de pago de la empresa actual
+  function camposEmpleado() {
+    const emp = empresaActual() || {};
+    return CAMPOS_EMPLEADO.map((c) => {
+      if (c.nombre === 'area') return { ...c, opciones: [['', 'Sin área'], ...areasEmpresa().map((a) => [a, a])] };
+      if (c.nombre === 'cargo') return { ...c, lista: emp.cargos || [] };
+      if (c.nombre === 'forma_pago') return { ...c, opciones: [['', `Como la empresa (${(FORMAS_TXT[emp.forma_pago] || FORMAS_TXT.mensual).toLowerCase()})`], ...c.opciones.slice(1)] };
+      if (c.nombre === 'medio_pago') return { ...c, opciones: [['', `Como la empresa (${((MEDIOS_PAGO.find((m) => m[0] === emp.medio_pago) || MEDIOS_PAGO[0])[1]).toLowerCase()})`], ...MEDIOS_PAGO] };
+      return c;
+    });
+  }
   const CAMPOS_EMPLEADO = [
     { nombre: 'nombres', etiqueta: 'Nombres', requerido: true },
     { nombre: 'apellidos', etiqueta: 'Apellidos' },
     { nombre: 'documento', etiqueta: 'Cédula', requerido: true },
     { nombre: 'cargo', etiqueta: 'Cargo' },
     { nombre: 'area', etiqueta: 'Área', tipo: 'select', opciones: [['', 'Sin área'], ...AREAS_BASE.map((a) => [a, a])] },
-    { nombre: 'salario', etiqueta: 'Salario mensual', tipo: 'number', requerido: true, paso: '1' },
+    { nombre: 'forma_pago', etiqueta: 'Cómo se le paga', tipo: 'select', opciones: [['', 'Como la empresa'], ['mensual', 'Salario mensual fijo'], ['dia', 'Por día trabajado (jornal)'], ['hora', 'Por hora trabajada']] },
+    { nombre: 'salario', etiqueta: 'Salario mensual · valor del día · valor de la hora', tipo: 'number', requerido: true, paso: '1', nota: 'Según «Cómo se le paga»' },
     { nombre: 'tipo_salario', etiqueta: 'Tipo de salario', tipo: 'select', opciones: [['ordinario', 'Ordinario'], ['integral', 'Integral']] },
     { nombre: 'tipo_contrato', etiqueta: 'Contrato', tipo: 'select', opciones: [['indefinido', 'Término indefinido'], ['fijo', 'Término fijo'], ['obra_labor', 'Obra o labor'], ['aprendizaje', 'Aprendizaje']] },
     { nombre: 'fecha_ingreso', etiqueta: 'Fecha de ingreso', tipo: 'date', requerido: true },
@@ -873,6 +898,11 @@
     { nombre: 'codigo_biometrico', etiqueta: 'Código en el biométrico' },
     { nombre: 'arl_riesgo', etiqueta: 'Riesgo ARL', tipo: 'select', opciones: [[1, 'I · 0,522 %'], [2, 'II · 1,044 %'], [3, 'III · 2,436 %'], [4, 'IV · 4,35 %'], [5, 'V · 6,96 %']] },
     { nombre: 'eps', etiqueta: 'EPS' }, { nombre: 'afp', etiqueta: 'Fondo de pensiones' }, { nombre: 'ccf', etiqueta: 'Caja de compensación' },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Pago</h4>' },
+    { nombre: 'medio_pago', etiqueta: 'Medio de pago', tipo: 'select', opciones: [['', 'Como la empresa'], ...MEDIOS_PAGO] },
+    { nombre: 'banco', etiqueta: 'Banco o billetera', lista: ['Bancolombia', 'Davivienda', 'Banco de Bogotá', 'BBVA', 'Banco de Occidente', 'Banco Popular', 'Banco Caja Social', 'AV Villas', 'Banco Agrario', 'Scotiabank Colpatria', 'Itaú', 'Nequi', 'Daviplata', 'Nu', 'Lulo Bank'] },
+    { nombre: 'tipo_cuenta', etiqueta: 'Tipo de cuenta', tipo: 'select', opciones: [['', '—'], ['ahorros', 'Ahorros'], ['corriente', 'Corriente'], ['billetera', 'Billetera digital']] },
+    { nombre: 'numero_cuenta', etiqueta: 'Número de cuenta o celular' },
     { nombre: 'auxilio_transporte', etiqueta: 'Recibe auxilio de transporte (si gana hasta 2 SMMLV)', tipo: 'check', defecto: true, ancho: true },
     { nombre: 'en_nomina', etiqueta: 'Está en la nómina (se le liquida salario)', tipo: 'check', defecto: true, ancho: true },
     { nombre: 'activo', etiqueta: 'Activo', tipo: 'check', defecto: true },
@@ -889,14 +919,14 @@
         || (nombreProvisional(a) ? (+a.codigo_biometrico || 0) - (+b.codigo_biometrico || 0) : nombreEmpleado(a).localeCompare(nombreEmpleado(b))));
     $('#cuenta-empleados').textContent = `${lista.length} de ${estado.empleados.length}`;
     t.innerHTML = `<thead><tr><th>Empleado</th><th>Cédula</th><th class="num">Salario</th><th>Ingreso</th><th>Código reloj</th><th>Estado</th></tr></thead><tbody>${
-      lista.map((e) => `<tr class="clic" data-id="${e.id}"><td>${esc(nombreEmpleado(e))}<span class="sub">${esc(e.cargo || '')}</span></td><td class="mono">${esc(e.documento)}</td><td class="num">${$f(e.salario)}${e.tipo_salario === 'integral' ? '<span class="sub">integral</span>' : ''}</td><td class="mono">${esc(e.fecha_ingreso)}</td><td class="mono">${esc(e.codigo_biometrico || '—')}</td><td>${e.activo === false ? '<span class="chip">Retirado</span>' : e.en_nomina === false ? '<span class="chip">Solo asistencia</span>' : nombreProvisional(e) ? '<span class="chip chip-aviso">Sin nombre</span>' : String(e.documento).startsWith('ZK-') ? '<span class="chip chip-aviso">Completar ficha</span>' : '<span class="chip chip-ok">Activo</span>'}</td></tr>`).join('')
+      lista.map((e) => `<tr class="clic" data-id="${e.id}"><td>${esc(nombreEmpleado(e))}<span class="sub">${esc(e.cargo || '')}</span></td><td class="mono">${esc(e.documento)}</td><td class="num">${$f(e.salario)}${(e.forma_pago || empresaActual()?.forma_pago) === 'dia' ? '<span class="sub">por día</span>' : (e.forma_pago || empresaActual()?.forma_pago) === 'hora' ? '<span class="sub">por hora</span>' : e.tipo_salario === 'integral' ? '<span class="sub">integral</span>' : ''}</td><td class="mono">${esc(e.fecha_ingreso)}</td><td class="mono">${esc(e.codigo_biometrico || '—')}</td><td>${e.activo === false ? '<span class="chip">Retirado</span>' : e.en_nomina === false ? '<span class="chip">Solo asistencia</span>' : nombreProvisional(e) ? '<span class="chip chip-aviso">Sin nombre</span>' : String(e.documento).startsWith('ZK-') ? '<span class="chip chip-aviso">Completar ficha</span>' : '<span class="chip chip-ok">Activo</span>'}</td></tr>`).join('')
       || `<tr><td colspan="6" class="tenue">${q ? 'Nadie coincide con la búsqueda.' : 'Esta empresa no tiene empleados todavía.'}</td></tr>`}</tbody>`;
     t.querySelectorAll('tr.clic').forEach((tr) => tr.addEventListener('click', () => editarEmpleado(estado.empleados.find((e) => e.id === tr.dataset.id))));
   }
   function editarEmpleado(emp) {
     const campoRostro = emp ? [{ tipo: 'texto', html: `<div class="ancho bloque-rostro"><div><b>Rostro para marcar en la tablet</b><span class="sub" id="rostro-estado">Revisando…</span></div><button class="btn btn-mini btn-primario" type="button" id="btn-rostro">Registrar rostro</button></div>` }] : [];
     abrirDialogo({
-      titulo: emp ? 'Editar empleado' : 'Nuevo empleado', campos: [...campoRostro, ...CAMPOS_EMPLEADO], valores: emp || {},
+      titulo: emp ? 'Editar empleado' : 'Nuevo empleado', campos: [...campoRostro, ...camposEmpleado()], valores: emp || {},
       alGuardar: async (d) => {
         if (d.codigo_biometrico) d.codigo_biometrico = String(d.codigo_biometrico).replace(/^0+(?=\d)/, '');
         d.arl_riesgo = +d.arl_riesgo;
@@ -1010,9 +1040,10 @@
   // ------------------------------------------------------------------
   // Horarios: lo que se programa a cada persona y la comparación con lo que marcó en el reloj
   // ------------------------------------------------------------------
-  const areasEmpresa = () => [...new Set([...AREAS_BASE, ...estado.empleados.map((e) => e.area).filter(Boolean)])];
+  const areasEmpresa = () => { const propias = empresaActual()?.areas; return [...new Set([...(propias && propias.length ? propias : AREAS_BASE), ...estado.empleados.map((e) => e.area).filter(Boolean)])]; };
   const areaDe = (e, h) => (h && h.area) || e.area || 'Sin área';
-  const TOLERANCIA_MIN = 10;   // minutos de gracia para llegada tarde o salida antes
+  // minutos de gracia para llegada tarde o salida antes (parámetro de la empresa)
+  const tolerancia = () => { const t = empresaActual()?.tolerancia_min; return t === null || t === undefined ? 10 : +t; };
   const ESTADOS_HOR = [['trabaja', 'Trabaja'], ['descanso', 'Descanso (OFF)'], ['vacaciones', 'Vacaciones'], ['incapacidad', 'Incapacidad'], ['permiso', 'Permiso']];
   let horModo = 'programar';
   const lunesDe = (iso) => { const f = C.aFecha(iso); return C.isoDia(C.sumarDias(f, -((f.getUTCDay() + 6) % 7))); };
@@ -1098,9 +1129,9 @@
         else if (prog > 0) {
           const progIni = h.am_entrada || h.pm_entrada, progFin = h.pm_salida || h.am_salida;
           const primera = ts.length ? ts[0].entrada : (propias.find((m) => m.fecha_hora.slice(0, 10) === d) || {}).fecha_hora;
-          if (primera && progIni) { const t = minDe(primera) - (hDec(progIni) * 60); if (t > TOLERANCIA_MIN) { chips.push(`<span class="chip chip-aviso">Tarde ${Math.round(t)} min</span>`); tot.tarde++; tot.minTarde += t; const ag = porArea.get(areaDe(e, h) + '|' + d); if (ag) ag.tarde++; } }
+          if (primera && progIni) { const t = minDe(primera) - (hDec(progIni) * 60); if (t > tolerancia()) { chips.push(`<span class="chip chip-aviso">Tarde ${Math.round(t)} min</span>`); tot.tarde++; tot.minTarde += t; const ag = porArea.get(areaDe(e, h) + '|' + d); if (ag) ag.tarde++; } }
           const ultima = ts.length ? ts[ts.length - 1].salida : null;
-          if (ultima && progFin && ultima.slice(0, 10) === d) { const a = hDec(progFin) * 60 - minDe(ultima); if (a > TOLERANCIA_MIN && hDec(progFin) > hDec(progIni)) { chips.push(`<span class="chip chip-aviso">Salió ${Math.round(a)} min antes</span>`); tot.antes++; } }
+          if (ultima && progFin && ultima.slice(0, 10) === d) { const a = hDec(progFin) * 60 - minDe(ultima); if (a > tolerancia() && hDec(progFin) > hDec(progIni)) { chips.push(`<span class="chip chip-aviso">Salió ${Math.round(a)} min antes</span>`); tot.antes++; } }
           if (!ts.length && marcas) chips.push('<span class="chip chip-aviso">Marcación incompleta</span>');
         } else if (lab > 0 || marcas) { chips.push(`<span class="chip">${h && h.estado !== 'trabaja' ? 'Trabajó en ' + esc(h.estado) : 'Sin programar'}</span>`); tot.sinProg++; }
         const dif = lab - prog;
@@ -1116,7 +1147,7 @@
       <div class="resumen">
         <div class="cifra"><span class="eyebrow">Horas programadas</span><b>${h2(tot.prog)} h</b><small>semana completa</small></div>
         <div class="cifra"><span class="eyebrow">Horas laboradas</span><b>${h2(tot.lab)} h</b><small>${tot.prog ? Math.round((tot.lab / tot.prog) * 100) + ' % de lo programado' : 'sin programación'}</small></div>
-        <div class="cifra"><span class="eyebrow">Llegadas tarde</span><b>${tot.tarde}</b><small>${tot.tarde ? `${Math.round(tot.minTarde / tot.tarde)} min en promedio · tolerancia ${TOLERANCIA_MIN} min` : `tolerancia ${TOLERANCIA_MIN} min`}</small></div>
+        <div class="cifra"><span class="eyebrow">Llegadas tarde</span><b>${tot.tarde}</b><small>${tot.tarde ? `${Math.round(tot.minTarde / tot.tarde)} min en promedio · tolerancia ${tolerancia()} min` : `tolerancia ${tolerancia()} min`}</small></div>
         <div class="cifra"><span class="eyebrow">Faltas y novedades</span><b>${tot.faltas}</b><small>${tot.sinProg} días trabajados sin programar · ${tot.antes} salidas antes</small></div>
       </div>`;
     if (horModo === 'areas') {
@@ -1201,17 +1232,35 @@
     { nombre: 'nombre', etiqueta: 'Razón social', requerido: true, ancho: true },
     { nombre: 'slug', etiqueta: 'Nombre del enlace (ej. la-rufina)', ancho: true },
     { nombre: 'nit', etiqueta: 'NIT' }, { nombre: 'ciudad', etiqueta: 'Ciudad' },
-    { nombre: 'periodicidad', etiqueta: 'Periodicidad de pago', tipo: 'select', opciones: [['quincenal', 'Quincenal'], ['mensual', 'Mensual']] },
     { nombre: 'exonerada_aportes', etiqueta: 'Exonerada de salud empleador, SENA e ICBF (art. 114-1 E.T.)', tipo: 'check', defecto: true, ancho: true },
-    { nombre: 'extras_en_tiempo', etiqueta: 'Las horas extra se compensan con tiempo: no se pagan en dinero; solo se pagan sus recargos nocturno (35 %) y dominical/festivo', tipo: 'check', defecto: false, ancho: true },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Cómo paga a su gente</h4>' },
+    { nombre: 'periodicidad', etiqueta: 'Periodicidad de pago', tipo: 'select', opciones: [['quincenal', 'Quincenal'], ['mensual', 'Mensual']] },
+    { nombre: 'forma_pago', etiqueta: 'Forma de pago habitual', tipo: 'select', opciones: [['mensual', 'Salario mensual fijo'], ['dia', 'Por día trabajado (jornal)'], ['hora', 'Por hora trabajada']] },
+    { nombre: 'medio_pago', etiqueta: 'Medio de pago habitual', tipo: 'select', opciones: [['transferencia', 'Transferencia bancaria'], ['billetera', 'Nequi / Daviplata'], ['efectivo', 'Efectivo'], ['cheque', 'Cheque']] },
+    { tipo: 'texto', html: '<p class="ancho nota">Cada empleado puede tener otra forma o medio de pago en su ficha.</p>' },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Horas extra y recargos</h4>' },
+    { nombre: 'extras_en_tiempo', etiqueta: 'Las horas extra se compensan con tiempo: no se pagan en dinero; solo se pagan sus recargos', tipo: 'check', defecto: false, ancho: true },
+    { nombre: 'recargo_unico_pct', etiqueta: 'Mismo % para todos los recargos (vacío = los de ley)', tipo: 'number', paso: '0.01', min: 0, max: 200, ayuda: 'Ej. 35', nota: 'Nocturno, dominical, festivo y sus combinaciones se pagan con este %' },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Jornada y asistencia</h4>' },
+    { nombre: 'jornada_semanal', etiqueta: 'Jornada semanal pactada (horas)', tipo: 'number', paso: '0.5', min: 1, max: 48, ayuda: 'Vacío = la legal', nota: 'Si es menor que la legal, las extras cuentan desde aquí' },
+    { nombre: 'tolerancia_min', etiqueta: 'Tolerancia para llegada tarde (min)', tipo: 'number', min: 0, max: 120, defecto: 10 },
+    { nombre: 'almuerzo_min', etiqueta: 'Almuerzo que se descuenta (min)', tipo: 'number', min: 0, max: 180, defecto: 0, nota: '0 = no se descuenta' },
+    { nombre: 'almuerzo_desde_h', etiqueta: 'Se descuenta en turnos de más de (horas)', tipo: 'number', paso: '0.5', min: 1, max: 24, defecto: 6 },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Áreas y cargos</h4>' },
+    { nombre: 'areas_txt', etiqueta: 'Áreas (separadas por coma)', ancho: true, ayuda: 'Cocina, Servicio, Barra…' },
+    { nombre: 'cargos_txt', etiqueta: 'Cargos (separados por coma)', ancho: true, ayuda: 'Chef, Mesero, Bartender…' },
+    { tipo: 'texto', html: '<h4 class="ancho titulo-form">Marcación con rostro</h4>' },
+    { nombre: 'sede_radio', etiqueta: 'Radio permitido alrededor de la sede (m)', tipo: 'number', min: 30, max: 5000, defecto: 150, nota: 'La ubicación de la sede se fija en la pantalla Marcar (5 toques al logo)' },
+    { nombre: 'marcar_fuera_sede', etiqueta: 'Si alguien marca fuera de la sede', tipo: 'select', opciones: [['permitir', 'Se guarda y se marca «fuera de sede»'], ['bloquear', 'No se deja marcar']] },
   ];
+  const aLista = (t) => (t ? [...new Set(String(t).split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean))] : null);
   function pintarEmpresas() {
     const t = $('#tabla-empresas');
     t.innerHTML = `<thead><tr><th>Empresa</th><th>Enlace para la empresa</th><th>Pago</th><th>Aportes</th><th></th></tr></thead><tbody>${
       estado.empresas.map((e) => `<tr data-id="${e.id}"><td>${esc(e.nombre)}<span class="sub">${esc([e.nit, e.ciudad].filter(Boolean).join(' · '))}</span></td>
         <td>${e.slug ? `<span class="mono enlace">${esc(enlaceEmpresa(e))}</span> <button class="btn btn-fantasma btn-mini" data-copiar="${esc(enlaceEmpresa(e))}" type="button">Copiar</button>` : '<span class="tenue">Sin enlace: edita la empresa y ponle un nombre de enlace</span>'}</td>
-        <td>${esc(e.periodicidad)}</td><td>${e.exonerada_aportes ? 'Exonerada 114-1' : 'Paga todos'}</td>
-        <td class="acciones-fila"><button class="btn btn-mini" data-relojes="${e.id}" type="button">Relojes</button><button class="btn btn-mini" data-accesos="${e.id}" type="button">Accesos</button><button class="btn btn-mini" data-editar="${e.id}" type="button">Editar</button></td></tr>`).join('')
+        <td>${esc(e.periodicidad)}<span class="sub">${esc(FORMAS_TXT[e.forma_pago] || FORMAS_TXT.mensual)}${e.recargo_unico != null ? ` · recargos ${Math.round(e.recargo_unico * 100)} %` : ''}${e.extras_en_tiempo ? ' · extras en tiempo' : ''}</span></td><td>${e.exonerada_aportes ? 'Exonerada 114-1' : 'Paga todos'}</td>
+        <td class="acciones-fila"><button class="btn btn-mini" data-relojes="${e.id}" type="button">Relojes</button><button class="btn btn-mini" data-accesos="${e.id}" type="button">Accesos</button><button class="btn btn-mini" data-editar="${e.id}" type="button">Parámetros</button></td></tr>`).join('')
       || '<tr><td colspan="5" class="tenue">Agrega tu primera empresa cliente.</td></tr>'}</tbody>`;
     t.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => editarEmpresa(estado.empresas.find((e) => e.id === b.dataset.editar))));
     t.querySelectorAll('[data-accesos]').forEach((b) => b.addEventListener('click', () => verAccesos(estado.empresas.find((e) => e.id === b.dataset.accesos))));
@@ -1223,9 +1272,15 @@
   }
   function editarEmpresa(emp) {
     abrirDialogo({
-      titulo: emp ? 'Editar empresa' : 'Nueva empresa', campos: CAMPOS_EMPRESA, valores: emp || {},
+      titulo: emp ? 'Editar empresa y sus parámetros' : 'Nueva empresa', campos: CAMPOS_EMPRESA,
+      valores: emp ? { ...emp, recargo_unico_pct: emp.recargo_unico == null ? '' : Math.round(emp.recargo_unico * 10000) / 100, areas_txt: (emp.areas || []).join(', '), cargos_txt: (emp.cargos || []).join(', ') } : { areas_txt: AREAS_BASE.join(', ') },
       alGuardar: async (d) => {
         d.slug = hacerSlug(d.slug || d.nombre) || null;
+        d.recargo_unico = d.recargo_unico_pct === null ? null : d.recargo_unico_pct / 100; delete d.recargo_unico_pct;
+        d.areas = aLista(d.areas_txt); d.cargos = aLista(d.cargos_txt); delete d.areas_txt; delete d.cargos_txt;
+        ['tolerancia_min', 'almuerzo_min'].forEach((k) => { if (d[k] === null) d[k] = 0; });
+        if (d.almuerzo_desde_h === null) d.almuerzo_desde_h = 6;
+        if (d.sede_radio === null) d.sede_radio = 150;
         if (emp) await db.actualizar('empresas', emp.id, d);
         else { const [n] = await db.insertar('empresas', [d]); estado.empresaId = n.id; }
         aviso('Empresa guardada'); await cargarEmpresas(); pintarEmpresas();

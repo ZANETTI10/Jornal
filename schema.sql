@@ -649,3 +649,22 @@ alter table public.empresas add column if not exists sede_radio int not null def
 revoke execute on function public.nombre_al_reloj() from public, anon, authenticated;
 revoke execute on function public.crear_perfil_usuario() from public, anon, authenticated;
 revoke execute on function public.registrar_auditoria() from public, anon, authenticated;
+
+-- =====================================================================
+-- 20. Parámetros propios de cada empresa y forma/medio de pago por empleado
+-- =====================================================================
+alter table public.empresas add column if not exists recargo_unico numeric;          -- mismo % para todos los recargos (null = ley)
+alter table public.empresas add column if not exists forma_pago text not null default 'mensual';   -- mensual | dia | hora
+alter table public.empresas add column if not exists medio_pago text not null default 'transferencia'; -- transferencia | billetera | efectivo | cheque
+alter table public.empresas add column if not exists jornada_semanal numeric;        -- jornada pactada (null = legal)
+alter table public.empresas add column if not exists tolerancia_min int not null default 10;
+alter table public.empresas add column if not exists almuerzo_min int not null default 0;
+alter table public.empresas add column if not exists almuerzo_desde_h numeric not null default 6;
+alter table public.empresas add column if not exists areas text[];
+alter table public.empresas add column if not exists cargos text[];
+alter table public.empresas add column if not exists marcar_fuera_sede text not null default 'permitir'; -- permitir | bloquear
+alter table public.empleados add column if not exists forma_pago text;               -- null = la de la empresa
+alter table public.empleados add column if not exists medio_pago text;
+alter table public.empleados add column if not exists banco text;
+alter table public.empleados add column if not exists tipo_cuenta text;
+alter table public.empleados add column if not exists numero_cuenta text;

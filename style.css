@@ -388,3 +388,7 @@ select:disabled { opacity: 1; background: transparent !important; border-color: 
   .barra, .pestanas, .subnav, .controles, .aviso { display: none !important; }
   body { background: #fff; }
 }
+
+/* Parámetros de la empresa: títulos de sección dentro de los formularios */
+.titulo-form { margin: 14px 0 -2px; padding-top: 12px; border-top: 1px solid var(--linea, rgba(255,255,255,.08)); font: 600 0.82rem/1.2 inherit; letter-spacing: .06em; text-transform: uppercase; color: var(--sello-fuerte, #3ecbdf); }
+#dialogo-campos .sub { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--suave, #8a94a6); }
