@@ -73,6 +73,11 @@
     $$('[data-vista="admin"]').forEach((b) => { b.hidden = !esStaff(); });
     estado.parametros = await db.listar('parametros_legales', { order: 'vigente_desde' });
     await cargarEmpresas();
+    // Si vino desde la pantalla de marcación, vuelve allá con la empresa del usuario
+    if (new URLSearchParams(location.search).get('volver') === 'marcar') {
+      location.replace('marcar.html' + (estado.empresaId ? '?empresa=' + estado.empresaId : ''));
+      return;
+    }
     if (!estado.empresas.length) {
       $('#liq-vacio').innerHTML = esStaff()
         ? '<h2>Agrega tu primera empresa</h2><p>Ve a la pestaña Empresas y crea la empresa cliente. Luego importa el archivo de su biométrico en Asistencia.</p>'
@@ -130,6 +135,8 @@
     $('#man-empleado').innerHTML = opciones;
     $('#asis-empleado').innerHTML = '<option value="">Todos</option>' + opciones;
   }
+  // El botón Marcar abre la pantalla de marcación con la empresa que se está viendo
+  document.querySelectorAll('.ir-marcar').forEach((a) => a.addEventListener('click', () => { if (estado.empresaId) a.href = 'marcar.html?empresa=' + estado.empresaId; }));
   $('#sel-empresa').addEventListener('change', async (ev) => {
     estado.empresaId = ev.target.value; limpiarLiquidacion();
     await cargarEmpleados(); refrescarVistaActual();

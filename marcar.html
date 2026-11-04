@@ -55,6 +55,35 @@ button { font: inherit; }
 .pasos li.hecho { color: var(--ok); border-color: #1f5a3c; background: var(--ok-suave); }
 .pasos li.actual { color: var(--sello-fuerte); border-color: var(--sello); background: var(--sello-suave); }
 
+/* Vistas e inicio */
+.vista-k { display: grid; place-items: center; gap: 22px; width: 100%; }
+.opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; width: min(760px, 100%); }
+.opcion { display: grid; justify-items: center; gap: 6px; padding: 34px 20px; border-radius: 22px; border: 1px solid var(--linea); background: var(--panel); color: var(--tinta); cursor: pointer; transition: transform 0.12s, border-color 0.12s, background 0.12s; }
+.opcion svg { width: 68px; height: 68px; color: var(--sello-fuerte); margin-bottom: 6px; }
+.opcion b { font: 600 clamp(1.4rem, 3.6vmin, 2rem)/1.1 var(--titulo); }
+.opcion span { color: var(--suave); font-size: 0.95rem; }
+.opcion:hover, .opcion:focus-visible { border-color: var(--sello); background: var(--sello-suave); }
+.opcion:active { transform: scale(0.98); }
+.opcion-principal { background: linear-gradient(180deg, var(--sello-suave), var(--panel) 75%); border-color: #1d4a57; }
+.opcion:focus-visible, .btn:focus-visible { outline: 3px solid #ffd166; outline-offset: 3px; }
+.btn-volver { min-height: 44px; }
+.vista-form { align-content: start; max-height: 100%; overflow-y: auto; padding-bottom: 12px; }
+.caja-ancha { width: min(640px, 100%); }
+.lista-personas { display: grid; gap: 6px; max-height: 32vh; overflow-y: auto; }
+.persona { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--linea); background: var(--panel-2); color: var(--tinta); cursor: pointer; min-height: 48px; }
+.persona small { color: var(--suave); }
+.persona.sel { border-color: var(--sello); background: var(--sello-suave); }
+.persona .chip-k { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: var(--ok-suave); color: var(--ok); white-space: nowrap; }
+details summary { cursor: pointer; color: var(--sello-fuerte); font-weight: 600; padding: 6px 0; }
+.campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.elegido { background: var(--sello-suave); border: 1px solid var(--sello); border-radius: 10px; padding: 10px 12px; margin: 0; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400 !important; color: var(--tinta) !important; font-size: 0.92rem !important; }
+.check input { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--sello); }
+.opciones-lista { display: grid; gap: 10px; width: min(560px, 100%); }
+.fila-centro { justify-content: center; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 640px) { .opciones { grid-template-columns: 1fr; } .opcion { padding: 22px 16px; } .opcion svg { width: 48px; height: 48px; } .campos { grid-template-columns: 1fr; } }
+
 /* Barra inferior */
 .abajo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--suave); font-size: 0.9rem; }
 .estado { display: inline-flex; align-items: center; gap: 8px; }
@@ -110,20 +139,69 @@ button { font: inherit; }
   </header>
 
   <section class="centro">
-    <div class="visor" id="visor">
-      <video id="video" autoplay muted playsinline></video>
-      <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-fondo" cx="50" cy="50" r="48"/><circle class="anillo" id="anillo" cx="50" cy="50" r="48" stroke-dasharray="301.6" stroke-dashoffset="301.6"/></svg>
-      <div class="guia" aria-hidden="true"><svg class="flecha" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6 4 12l6 6M38 6l6 6-6 6M4 12h40"/></svg></div>
+    <!-- Inicio: dos opciones -->
+    <div class="vista-k" id="v-inicio" hidden>
+      <div class="mensaje"><h1>¿Qué quieres hacer?</h1><p id="inicio-nota">Toca una opción.</p></div>
+      <div class="opciones">
+        <button class="opcion opcion-principal" type="button" id="btn-marcar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10.5" r="2.5"/><path d="M8 16.5c.8-1.6 2.3-2.5 4-2.5s3.2.9 4 2.5"/></svg>
+          <b>Marcar</b><span>Entrada o salida con tu rostro</span>
+        </button>
+        <button class="opcion" type="button" id="btn-agregar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.8-3.6 3.4-5.5 6.5-5.5 1.3 0 2.5.3 3.5.9"/><path d="M18 14v6M15 17h6"/></svg>
+          <b>Agregar persona</b><span>Registrar el rostro de alguien</span>
+        </button>
+      </div>
     </div>
-    <div class="mensaje">
-      <h1 id="titulo">Preparando la cámara…</h1>
-      <p id="detalle">La primera vez tarda unos segundos mientras se cargan los modelos.</p>
+
+    <!-- Cámara (marcar o registrar) -->
+    <div class="vista-k" id="v-camara" hidden>
+      <div class="visor" id="visor">
+        <video id="video" autoplay muted playsinline></video>
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-fondo" cx="50" cy="50" r="48"/><circle class="anillo" id="anillo" cx="50" cy="50" r="48" stroke-dasharray="301.6" stroke-dashoffset="301.6"/></svg>
+        <div class="guia" aria-hidden="true"><svg class="flecha" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6 4 12l6 6M38 6l6 6-6 6M4 12h40"/></svg></div>
+      </div>
+      <div class="mensaje">
+        <h1 id="titulo">Preparando la cámara…</h1>
+        <p id="detalle">La primera vez tarda unos segundos mientras se cargan los modelos.</p>
+      </div>
+      <ol class="pasos" id="pasos" aria-label="Pasos"></ol>
+      <button class="btn btn-volver" type="button" id="btn-cancelar">Cancelar</button>
     </div>
-    <ol class="pasos" id="pasos" aria-label="Pasos">
-      <li data-paso="1">1 · Mira al frente</li>
-      <li data-paso="2">2 · Gira a un lado</li>
-      <li data-paso="3">3 · Gira al otro</li>
-    </ol>
+
+    <!-- Agregar persona -->
+    <div class="vista-k vista-form" id="v-agregar" hidden>
+      <div class="mensaje"><h1>Agregar persona</h1><p>Elige a quién vas a registrar o crea una persona nueva.</p></div>
+      <div class="caja caja-ancha">
+        <label for="ag-buscar">Buscar en la empresa</label>
+        <input id="ag-buscar" type="search" placeholder="Nombre, cédula o código" autocomplete="off">
+        <div class="lista-personas" id="ag-lista"></div>
+        <details id="ag-nueva"><summary>Es una persona nueva</summary>
+          <div class="campos">
+            <div><label for="ag-nombres">Nombres</label><input id="ag-nombres" autocomplete="off"></div>
+            <div><label for="ag-apellidos">Apellidos</label><input id="ag-apellidos" autocomplete="off"></div>
+            <div><label for="ag-cedula">Cédula</label><input id="ag-cedula" inputmode="numeric" autocomplete="off"></div>
+            <div><label for="ag-area">Área</label><select id="ag-area"><option value="">Sin área</option><option>Cocina</option><option>Servicio</option><option>Host</option><option>Mantenimiento</option><option>Barra café</option><option>Preproducción</option><option>Barra bar</option></select></div>
+          </div>
+        </details>
+        <p class="elegido" id="ag-elegido" hidden></p>
+        <label class="check"><input type="checkbox" id="ag-autoriza"> La persona autorizó por escrito usar su rostro para el control de asistencia (Ley 1581 de 2012).</label>
+        <p class="error" id="ag-error" hidden></p>
+        <div class="fila"><button class="btn" type="button" id="ag-volver">Volver</button><button class="btn btn-primario" type="button" id="ag-seguir">Tomar el rostro</button></div>
+      </div>
+    </div>
+
+    <!-- Elegir empresa (usuarios con varias) -->
+    <div class="vista-k vista-form" id="v-empresas" hidden>
+      <div class="mensaje"><h1>¿En qué empresa vas a marcar?</h1><p>Esta pantalla queda guardada para esa empresa.</p></div>
+      <div class="opciones-lista" id="lista-empresas"></div>
+    </div>
+
+    <!-- Sin sesión ni llave -->
+    <div class="vista-k vista-form" id="v-acceso" hidden>
+      <div class="mensaje"><h1>Inicia sesión para empezar</h1><p>Entra con el usuario de la empresa una sola vez; esta pantalla queda lista para marcar.</p></div>
+      <div class="fila fila-centro"><a class="btn btn-primario" href="index.html?volver=marcar">Iniciar sesión</a><button class="btn" type="button" id="btn-tengo-llave" hidden>Tengo una llave de tablet</button></div>
+    </div>
   </section>
 
   <footer class="abajo">
@@ -145,9 +223,9 @@ button { font: inherit; }
 <div class="config" id="config" hidden>
   <form class="caja" id="form-config">
     <h2>Configurar esta tablet</h2>
-    <p>En Jornal ve a Ajustes → Empresas → Relojes, agrega una <b>tablet</b>, genera su llave y pégala aquí. También puedes abrir directamente el enlace que te da Jornal.</p>
-    <label for="cfg-llave">Llave de la tablet</label>
-    <input id="cfg-llave" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="jrn_…">
+    <p>Solo para tablets sin sesión: en Jornal ve a Ajustes → Empresas → Relojes, agrega una <b>tablet</b>, genera su llave y pégala aquí. Si entras con tu usuario no necesitas llave.</p>
+    <div id="cfg-llave-bloque"><label for="cfg-llave">Llave de la tablet</label>
+    <input id="cfg-llave" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="jrn_…"></div>
     <div id="cfg-sede-bloque" hidden>
       <p id="cfg-sede-txt"></p>
       <label for="cfg-radio">Radio permitido alrededor de la sede</label>
@@ -162,8 +240,9 @@ button { font: inherit; }
   </form>
 </div>
 
-<script src="config.js?v=20261103a"></script>
-<script src="rostro.js?v=20261103a"></script>
-<script src="marcar.js?v=20261103a"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js?v=20261103d"></script>
+<script src="rostro.js?v=20261103d"></script>
+<script src="marcar.js?v=20261103d"></script>
 </body>
 </html>

@@ -638,3 +638,14 @@ create index if not exists idx_rostros_empresa on public.rostros(empresa_id);
 alter table public.rostros enable row level security;
 create policy rostros_staff on public.rostros for all to authenticated using (public.es_staff()) with check (public.es_staff());
 create policy rostros_empresa on public.rostros for all to authenticated using (public.puede_ver_empresa(empresa_id)) with check (public.puede_ver_empresa(empresa_id));
+
+-- =====================================================================
+-- 19. Sede de la empresa (marcación con la sesión del usuario, sin llave)
+--     y cierre de funciones internas (solo las usan los triggers)
+-- =====================================================================
+alter table public.empresas add column if not exists sede_lat double precision;
+alter table public.empresas add column if not exists sede_lon double precision;
+alter table public.empresas add column if not exists sede_radio int not null default 150;
+revoke execute on function public.nombre_al_reloj() from public, anon, authenticated;
+revoke execute on function public.crear_perfil_usuario() from public, anon, authenticated;
+revoke execute on function public.registrar_auditoria() from public, anon, authenticated;
