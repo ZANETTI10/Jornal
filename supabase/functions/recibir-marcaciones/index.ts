@@ -61,18 +61,28 @@ function separarNombre(completo: string) {
 // Palabras de un nombre, sin tildes ni mayúsculas
 const palabras = (t: string) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-zñ ]/g, " ").split(/\s+/).filter((x) => x.length > 1);
+// Dos palabras cuentan como iguales si difieren en una letra (dos si son largas): "Andelyana" = "Andeliana", "Banitez" = "Benitez"
+function parecida(a: string, b: string) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 2 || Math.min(a.length, b.length) < 4) return false;
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n] <= (Math.min(m, n) >= 7 ? 2 : 1);
+}
+const enComun = (x: string[], y: string[]) => x.filter((p) => y.some((q) => parecida(p, q))).length;
 type Emp = { id: string; codigo_biometrico: string | null; nombres: string; apellidos: string; documento: string; activo: boolean | null };
 // La ficha de Jornal que corresponde a un nombre del reloj: todas las palabras del nombre
 // más corto están en el otro (al menos 2). Si hay empate se prefiere la ficha activa.
 function buscarPorNombre(nombre: string, emps: Emp[]) {
-  const t = new Set(palabras(nombre));
-  if (t.size < 2) return null;
+  const t = palabras(nombre);
+  if (t.length < 2) return null;
   let mejor: Emp[] = [], puntos = 0;
   for (const e of emps) {
     if (provisional(e)) continue;
     const te = palabras(`${e.nombres} ${e.apellidos || ""}`);
-    const comunes = te.filter((x) => t.has(x)).length;
-    if (comunes >= 2 && comunes >= Math.min(te.length, t.size)) {
+    const comunes = enComun(te, t);
+    if (comunes >= 2 && comunes >= Math.min(te.length, t.length)) {
       if (comunes > puntos) { mejor = [e]; puntos = comunes; } else if (comunes === puntos) mejor.push(e);
     }
   }
@@ -137,7 +147,7 @@ Deno.serve(async (req) => {
         if (ficha && String(ficha.codigo_biometrico) === u.codigo) continue;
         if (ocupa && ocupa !== ficha) {
           // El código lo tiene otra persona (del reloj viejo): se le aparta su código
-          const mismo = palabras(`${ocupa.nombres} ${ocupa.apellidos || ""}`).filter((x) => new Set(palabras(u.nombre)).has(x)).length >= 2;
+          const mismo = enComun(palabras(`${ocupa.nombres} ${ocupa.apellidos || ""}`), palabras(u.nombre)) >= 2;
           if (!mismo) await apartar(ocupa, u.codigo);
           else continue;
         }
@@ -220,9 +230,12 @@ Deno.serve(async (req) => {
     const { data: p } = await db.from("parametros_legales").select("smmlv").lte("vigente_desde", hoy)
       .order("vigente_desde", { ascending: false }).limit(1).maybeSingle();
     const primera = (c: string) => validas.filter((m: { codigo: string }) => m.codigo === c).map((m: { fecha_hora: string }) => m.fecha_hora).sort()[0].slice(0, 10);
+    // Documento provisional único (el de un reloj anterior puede estar ocupado por otra ficha)
+    const docs = new Set((emps || []).map((e) => String(e.documento)));
+    const docLibre = (c: string) => { let d = `ZK-${c}`, n = 1; while (docs.has(d)) d = `ZK-${c}-${++n}`; docs.add(d); return d; };
     const filas = faltan.map((c) => ({
       empresa_id: disp.empresa_id, ...separarNombre((nombres.get(c) as string) || `Código ${c}`),
-      documento: "ZK-" + c, codigo_biometrico: c, salario: p?.smmlv || 0, fecha_ingreso: primera(c),
+      documento: docLibre(c), codigo_biometrico: c, salario: p?.smmlv || 0, fecha_ingreso: primera(c),
     }));
     const { data: nuevos, error } = await db.from("empleados")
       .upsert(filas, { onConflict: "empresa_id,codigo_biometrico", ignoreDuplicates: true }).select("id, codigo_biometrico");
