@@ -675,3 +675,12 @@ alter table public.empleados add column if not exists numero_cuenta text;
 --     Vacío = quincenas de calendario (1–15 y 16–fin de mes).
 -- =====================================================================
 alter table public.empresas add column if not exists dia_corte int check (dia_corte between 1 and 27);
+
+-- =====================================================================
+-- 22. Talento humano (dic 2026): contrato, contacto y banco de horas
+-- =====================================================================
+alter table public.empleados add column if not exists fecha_fin_contrato date;   -- avisa 45 días antes si es fijo
+alter table public.empleados add column if not exists celular text;              -- para enviar el desprendible por WhatsApp
+alter table public.empleados add column if not exists correo text;
+alter table public.empleados add column if not exists fecha_nacimiento date;
+alter table public.empresas add column if not exists banco_horas_desde date;     -- desde cuándo se suma el banco de horas

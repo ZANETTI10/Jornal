@@ -657,6 +657,7 @@
       w.diferencia = Math.round((w.horas - w.esperado) * 100) / 100;
       w.diasEsperados = Math.round(diasLab * sinNovedad.length / 7);
       w.faltas = cuentan.filter((d) => d.estado === 'falta').length;
+      w.sinDescanso = w.dias7 = cuentan.length === 7 && cuentan.every((d) => d.estado === 'trabajo' || d.estado === 'incompleto');
       // Sin horario programado: si trabajó menos días de los esperados, los que faltan son posibles faltas
       const sinProgramar = cuentan.filter((d) => d.estado === 'sin_marcar');
       w.posiblesFaltas = sinProgramar.length ? Math.max(0, Math.min(sinProgramar.length, w.diasEsperados - w.trabajados - w.faltas)) : 0;
@@ -680,6 +681,63 @@
         valorRecargos: Object.values(liquidado.valores || {}).reduce((t, v) => t + v, 0),
       },
     };
+  }
+
+  // ------------------------------------------------------------------
+  // Talento humano: prima, vacaciones, calendario de obligaciones y descansos
+  // ------------------------------------------------------------------
+  // Prima de servicios del semestre en curso (art. 306 C.S.T.): (salario + auxilio) × días / 360.
+  // Se paga a más tardar el 30 de junio y el 20 de diciembre.
+  function primaServicios({ empleado, empresa, parametros, hoy }) {
+    const anio = +hoy.slice(0, 4), primer = +hoy.slice(5, 7) <= 6;
+    const ini = primer ? `${anio}-01-01` : `${anio}-07-01`;
+    const finSem = primer ? `${anio}-06-30` : `${anio}-12-31`;
+    const pago = primer ? `${anio}-06-30` : `${anio}-12-20`;
+    const desde = empleado.fecha_ingreso > ini ? empleado.fecha_ingreso : ini;
+    const hasta = empleado.fecha_retiro && empleado.fecha_retiro < finSem ? empleado.fecha_retiro : finSem;
+    const dias = hasta >= desde ? Math.min(180, dias360(desde, hasta)) : 0;
+    const p = conJornada(parametroVigente(parametros, hoy), reglasEmpresa(empresa));
+    const forma = formaPagoDe(empleado, empresa);
+    const salario = forma === 'mensual' ? +empleado.salario : redondear(valorHora(empleado, forma, p) * horasMes(p));
+    const integral = forma === 'mensual' && empleado.tipo_salario === 'integral';
+    const auxilio = !integral && empleado.auxilio_transporte !== false && salario <= 2 * p.smmlv ? p.auxilio_transporte : 0;
+    return { inicio: ini, fin: finSem, pago, desde, dias, salario, auxilio, base: salario + auxilio, valor: integral ? 0 : redondear(((salario + auxilio) * dias) / 360), integral };
+  }
+  // Vacaciones: 15 días hábiles por año trabajado, menos los ya tomados
+  function vacacionesAcumuladas({ empleado, novedades = [], hoy }) {
+    const hasta = empleado.fecha_retiro && empleado.fecha_retiro < hoy ? empleado.fecha_retiro : hoy;
+    const dias = hasta >= empleado.fecha_ingreso ? dias360(empleado.fecha_ingreso, hasta) : 0;
+    const ganados = Math.round((dias * 15 / 360) * 10) / 10;
+    const tomados = novedades.filter((n) => n.tipo === 'vacaciones').reduce((t, n) => t + (+n.dias || 0), 0);
+    return { diasTrabajados: dias, ganados, tomados, pendientes: Math.round((ganados - tomados) * 10) / 10, periodos: Math.floor(dias / 360) };
+  }
+  // Fechas que no se pueden pasar (empleador en Colombia)
+  function obligacionesLaborales(hoy, meses = 13) {
+    const anio = +hoy.slice(0, 4);
+    const lista = [];
+    for (const a of [anio, anio + 1]) {
+      lista.push(
+        { fecha: `${a}-01-31`, nombre: 'Pagar intereses de cesantías', detalle: '12 % anual sobre las cesantías del año anterior, directo al trabajador.' },
+        { fecha: `${a}-02-14`, nombre: 'Consignar cesantías', detalle: 'Al fondo de cesantías de cada trabajador.' },
+        { fecha: `${a}-04-30`, nombre: 'Entregar dotación', detalle: 'Calzado y vestido a quien gana hasta 2 salarios mínimos y lleva 3 meses o más.' },
+        { fecha: `${a}-06-30`, nombre: 'Pagar prima de servicios', detalle: 'Primer semestre: (salario + auxilio) × días trabajados / 360.' },
+        { fecha: `${a}-08-31`, nombre: 'Entregar dotación', detalle: 'Segunda entrega del año.' },
+        { fecha: `${a}-12-20`, nombre: 'Pagar prima de servicios', detalle: 'Segundo semestre: (salario + auxilio) × días trabajados / 360.' },
+        { fecha: `${a}-12-20`, nombre: 'Entregar dotación', detalle: 'Tercera entrega del año.' },
+      );
+    }
+    const limite = isoDia(sumarDias(aFecha(hoy), Math.round(meses * 30.4)));
+    return lista.filter((o) => o.fecha >= hoy && o.fecha <= limite).sort((x, y) => x.fecha.localeCompare(y.fecha))
+      .map((o) => ({ ...o, faltan: Math.round((aFecha(o.fecha) - aFecha(hoy)) / DIA_MS) }));
+  }
+  // Días seguidos trabajados hasta hoy (o ayer, si hoy aún no marca)
+  function rachaSinDescanso(fechasTrabajadas, hoy) {
+    const set = new Set(fechasTrabajadas);
+    let d = aFecha(hoy);
+    if (!set.has(hoy)) d = sumarDias(d, -1);
+    let n = 0;
+    while (set.has(isoDia(d)) && n < 60) { n++; d = sumarDias(d, -1); }
+    return n;
   }
 
   function liquidarPeriodo({ empresa, empleados, marcaciones, novedades = [], parametros, inicio, fin }) {
@@ -710,7 +768,7 @@
     CONCEPTOS, aFecha, isoDia, isoHora, sumarDias, dias360,
     domingoPascua, festivosColombia, nombreFestivo, esDominicalOFestivo,
     parametroVigente, leerArchivoBiometrico, leerFilasBiometrico, emparejarMarcaciones, clasificarTurnos,
-    liquidarEmpleado, liquidarPeriodo, reporteAsistencia, horasMes, FORMAS_PAGO, reglasEmpresa, formaPagoDe, factorConcepto,
+    liquidarEmpleado, liquidarPeriodo, reporteAsistencia, primaServicios, vacacionesAcumuladas, obligacionesLaborales, rachaSinDescanso, horasMes, FORMAS_PAGO, reglasEmpresa, formaPagoDe, factorConcepto,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.JornalCalc = api;

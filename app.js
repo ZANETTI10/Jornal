@@ -217,7 +217,7 @@
     refrescarVistaActual();
   }
   function refrescarVistaActual() {
-    ({ tablero: pintarTablero, horarios: pintarHorarios, empleados: pintarEmpleados, empresas: pintarEmpresas, novedades: pintarNovedades, parametros: pintarParametros, asistencia: verAsistencia, usuarios: pintarUsuarios, reporte: pintarReporte }[vistaActual] || (() => {}))();
+    ({ tablero: pintarTablero, horarios: pintarHorarios, empleados: pintarEmpleados, empresas: pintarEmpresas, novedades: pintarNovedades, parametros: pintarParametros, asistencia: verAsistencia, usuarios: pintarUsuarios, reporte: pintarReporte, humana: pintarHumana }[vistaActual] || (() => {}))();
   }
   $$('.pestanas button, #subnav-admin button').forEach((b) => b.addEventListener('click', () => mostrarVista(b.dataset.vista)));
 
@@ -512,6 +512,16 @@
     if (yo !== tableroPeticion) return;
     if (!datos) { cont.innerHTML = '<div class="vacio"><h2>No se pudo cargar el tablero</h2><p>Revisa la conexión a internet y vuelve a entrar a esta sección.</p></div>'; return; }
     const [res, resAnt] = datos;
+    // Aviso de Talento humano (se calcula aparte, sin frenar el tablero)
+    datosHumana(empresa).then((h) => {
+      const urg = h.avisos.filter((x) => x.nivel !== 'info');
+      const b = $('#badge-humana'); b.hidden = !urg.length; b.textContent = urg.length;
+      const prox = h.obligaciones[0];
+      const ban = document.getElementById('banner-humana') || Object.assign(document.createElement('div'), { id: 'banner-humana' });
+      ban.className = 'th-banner';
+      ban.innerHTML = urg.length || (prox && prox.faltan <= 15) ? `<div><b>Talento humano</b> · ${urg.length ? `${urg.length} aviso${urg.length > 1 ? 's' : ''}: ${esc(urg.slice(0, 2).map((x) => x.titulo).join(' · '))}` : ''}${prox && prox.faltan <= 15 ? `${urg.length ? ' · ' : ''}${esc(prox.nombre)} en ${prox.faltan} días` : ''}</div><button class="btn btn-mini btn-primario" type="button">Ver</button>` : '';
+      if (ban.innerHTML) { $('#vista-tablero').insertBefore(ban, $('#vista-tablero .controles').nextSibling); ban.querySelector('button').onclick = () => mostrarVista('humana'); } else ban.remove();
+    }).catch(() => {});
     const L = res.liquidacion, E = L.empleados;
     const m = metricas(L, r), a = metricas(resAnt.liquidacion, rAnt);
     // Solo se compara si el periodo anterior tiene marcaciones en al menos la mitad de sus días
@@ -688,7 +698,7 @@
       <div class="detalle-cabecera">
         <div><span class="eyebrow">Desprendible de pago · ${fechaLarga(L.inicio)} a ${fechaLarga(L.fin)}</span><h2>${esc(e.nombre)}</h2>
           <p>C.C. ${esc(e.documento)} · ${esc(e.cargo)} · Salario ${$f(e.salario)} · IBC ${$f(e.ibc)}</p></div>
-        <button class="btn btn-fantasma" type="button" id="btn-cerrar-detalle">Cerrar detalle</button>
+        <div class="acciones-fila"><button class="btn btn-mini" type="button" id="btn-desp-wa">Enviar por WhatsApp</button><button class="btn btn-mini" type="button" id="btn-desp-correo">Enviar por correo</button><button class="btn btn-mini" type="button" id="btn-desp-imprimir">Imprimir / PDF</button><button class="btn btn-fantasma" type="button" id="btn-cerrar-detalle">Cerrar</button></div>
       </div>
       ${alertas ? `<div class="alertas">${alertas}</div>` : ''}
       <div class="desprendible">
@@ -705,6 +715,22 @@
         <p class="nota">Ord. ordinaria diurna · RN recargo nocturno · RDF dominical/festivo · RNDF nocturno dominical/festivo · HED/HEN extra diurna/nocturna · HEDDF/HENDF extras en dominical/festivo.</p>
       </div>`;
     $('#btn-cerrar-detalle').addEventListener('click', () => { estado.seleccionado = null; det.hidden = true; pintarLiquidacion(); });
+    // Desprendible para el trabajador: se abre WhatsApp o el correo con el resumen listo; la persona de nómina decide enviarlo
+    const ficha2 = estado.empleados.find((x) => x.id === e.empleado_id) || {};
+    const textoDesp = () => [`*Desprendible de pago · ${empresaActual()?.nombre || ''}*`, `${e.nombre}`, `Periodo: ${fechaLarga(L.inicio)} a ${fechaLarga(L.fin)}`, '',
+      '*Devengos*', ...e.devengos.map((x) => `• ${x.concepto}: ${$f(x.valor)}`), `Total devengado: ${$f(e.totalDevengado)}`, '',
+      '*Deducciones*', ...e.deducciones.map((x) => `• ${x.concepto}: ${$f(x.valor)}`), `Total deducciones: ${$f(e.totalDeducciones)}`, '',
+      `*Neto a pagar: ${$f(e.neto)}*`].join('\n');
+    $('#btn-desp-wa').addEventListener('click', () => {
+      const cel = String(ficha2.celular || '').replace(/\D/g, '');
+      if (cel.length < 10) { aviso('Pon el celular de esta persona en su ficha (Empleados) para enviarle el desprendible.'); return; }
+      window.open(`https://wa.me/${cel.length === 10 ? '57' + cel : cel}?text=${encodeURIComponent(textoDesp())}`, '_blank', 'noopener');
+    });
+    $('#btn-desp-correo').addEventListener('click', () => {
+      if (!ficha2.correo) { aviso('Pon el correo de esta persona en su ficha (Empleados).'); return; }
+      location.href = `mailto:${encodeURIComponent(ficha2.correo)}?subject=${encodeURIComponent('Desprendible de pago ' + fechaLarga(L.inicio) + ' a ' + fechaLarga(L.fin))}&body=${encodeURIComponent(textoDesp().replace(/\*/g, ''))}`;
+    });
+    $('#btn-desp-imprimir').addEventListener('click', () => { document.body.classList.add('imprimiendo-desprendible'); window.print(); setTimeout(() => document.body.classList.remove('imprimiendo-desprendible'), 500); });
     det.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -776,6 +802,185 @@
     try { XLSX.writeFile(libro, nombre); aviso('Archivo generado: ' + nombre); }
     catch (e) { aviso('Este navegador bloqueó la descarga.'); }
   });
+
+  // ------------------------------------------------------------------
+  // Talento humano: avisos de la semana (descansos, contratos, fichas, vacaciones),
+  // calendario de obligaciones, prima, dotación, vacaciones y banco de horas.
+  // ------------------------------------------------------------------
+  let thTab = 'avisos', thDatos = null;
+  const diaSemana = (iso) => C.aFecha(iso).getUTCDay();
+  const sumarIso = (iso, n) => C.isoDia(C.sumarDias(C.aFecha(iso), n));
+  const docProvisional = (e) => /^(ZK-|R-)/i.test(String(e.documento || ''));
+
+  async function datosHumana(empresa) {
+    const hoy = hoyLocal();
+    const lunesProx = sumarIso(lunesDe(hoy), 7), domProx = sumarIso(lunesProx, 6);
+    const desdeBanco = empresa.banco_horas_desde || sumarIso(hoy, -60);
+    const desdeMarcas = [sumarIso(hoy, -35), desdeBanco].sort()[0];
+    const [marcaciones, novedades, horarios] = await Promise.all([
+      db.listar('marcaciones', { eq: { empresa_id: empresa.id, anulada: false }, gte: { fecha_hora: sumarIso(desdeMarcas, -1) } }),
+      db.listar('novedades', { eq: { empresa_id: empresa.id } }),
+      db.listar('horarios', { eq: { empresa_id: empresa.id }, gte: { fecha: sumarIso(hoy, -35) }, lte: { fecha: domProx } }).catch(() => []),
+    ]);
+    const activos = estado.empleados.filter((e) => e.activo !== false && (!e.fecha_retiro || e.fecha_retiro >= hoy));
+    const marcasDe = (e) => marcaciones.filter((m) => (m.empleado_id ? m.empleado_id === e.id : String(m.codigo_biometrico) === String(e.codigo_biometrico)));
+    const avisos = [];
+    const lista = (arr, f) => arr.map(f);
+
+    // 1. Descansos de la próxima semana sin programar (de quienes marcaron en el último mes)
+    const marcan = activos.filter((e) => marcasDe(e).some((m) => m.fecha_hora.slice(0, 10) >= sumarIso(hoy, -30)));
+    const sinDescanso = marcan.filter((e) => !horarios.some((h) => h.empleado_id === e.id && h.fecha >= lunesProx && h.fecha <= domProx && h.estado === 'descanso'));
+    if (sinDescanso.length) {
+      const urgente = [4, 5, 6, 0].includes(diaSemana(hoy));
+      avisos.push({ nivel: urgente ? 'aviso' : 'info', titulo: `Programa los descansos de la semana ${fechaLarga(lunesProx)} → ${fechaLarga(domProx)}`,
+        detalle: `${sinDescanso.length} de ${marcan.length} personas no tienen día de descanso asignado.`, nombres: lista(sinDescanso, nombreEmpleado),
+        accion: { texto: 'Programar descansos', fn: () => { $('#hor-semana').value = lunesProx; mostrarVista('horarios'); } } });
+    }
+    // 2. Días seguidos sin descanso y compensatorios por domingo/festivo
+    const racha = [], compensa = [];
+    for (const e of marcan) {
+      const fechas = [...new Set(C.emparejarMarcaciones(marcasDe(e)).turnos.map((t) => t.fecha))];
+      const n = C.rachaSinDescanso(fechas, hoy);
+      if (n >= 6) racha.push({ e, n });
+      // semanas completas recientes trabajadas 7 de 7 que incluyen domingo o festivo
+      for (let k = 1; k <= 4; k++) {
+        const ini = sumarIso(lunesDe(hoy), -7 * k);
+        const dias = Array.from({ length: 7 }, (_, i) => sumarIso(ini, i));
+        if (dias.every((d) => fechas.includes(d))) { compensa.push({ e, semana: ini }); break; }
+      }
+    }
+    if (racha.length) avisos.push({ nivel: 'critico', titulo: 'Personas sin día de descanso', detalle: 'Llevan 6 días o más trabajando seguido. El descanso semanal es obligatorio.',
+      nombres: racha.sort((a, b) => b.n - a.n).map((x) => `${nombreEmpleado(x.e)} · ${x.n} días seguidos`) });
+    if (compensa.length) avisos.push({ nivel: 'aviso', titulo: 'Descanso compensatorio pendiente', detalle: 'Trabajaron los 7 días de la semana, domingo incluido: se les debe un día compensatorio (o pagarlo si es ocasional).',
+      nombres: compensa.map((x) => `${nombreEmpleado(x.e)} · semana del ${fechaLarga(x.semana)}`) });
+
+    // 3. Contratos y periodo de prueba
+    const vencen = activos.filter((e) => e.fecha_fin_contrato && e.fecha_fin_contrato >= hoy && e.fecha_fin_contrato <= sumarIso(hoy, 45));
+    if (vencen.length) avisos.push({ nivel: 'critico', titulo: 'Contratos a término fijo por vencer', detalle: 'Si no se va a renovar, el aviso por escrito debe darse con 30 días de anticipación; si no, se prorroga solo.',
+      nombres: vencen.sort((a, b) => a.fecha_fin_contrato.localeCompare(b.fecha_fin_contrato)).map((e) => `${nombreEmpleado(e)} · vence ${fechaLarga(e.fecha_fin_contrato)}`) });
+    const sinFin = activos.filter((e) => e.tipo_contrato === 'fijo' && !e.fecha_fin_contrato);
+    if (sinFin.length) avisos.push({ nivel: 'info', titulo: 'Contratos fijos sin fecha de terminación', detalle: 'Ponla en la ficha para que Jornal avise antes de que venzan.', nombres: lista(sinFin, nombreEmpleado) });
+    const prueba = activos.filter((e) => { const fin = sumarIso(e.fecha_ingreso, 60); return fin >= hoy && fin <= sumarIso(hoy, 10); });
+    if (prueba.length) avisos.push({ nivel: 'info', titulo: 'Termina el periodo de prueba (2 meses)', detalle: 'Decide si continúan antes de esa fecha.', nombres: prueba.map((e) => `${nombreEmpleado(e)} · ${fechaLarga(sumarIso(e.fecha_ingreso, 60))}`) });
+
+    // 4. Fichas incompletas
+    const incompletas = activos.filter((e) => e.en_nomina !== false && (docProvisional(e) || !e.eps || !e.afp || !(+e.salario > 0)))
+      .map((e) => `${nombreEmpleado(e)} · falta ${[docProvisional(e) && 'cédula', !e.eps && 'EPS', !e.afp && 'pensión', !(+e.salario > 0) && 'salario'].filter(Boolean).join(', ')}`);
+    if (incompletas.length) avisos.push({ nivel: 'aviso', titulo: 'Fichas incompletas', detalle: 'Complétalas en Empleados antes de liquidar (cédula, EPS, pensión, salario).', nombres: incompletas, accion: { texto: 'Ir a Empleados', fn: () => mostrarVista('empleados') } });
+
+    // 5. Activos que no marcan hace más de 15 días (¿se retiraron?)
+    const sinMarcar = activos.filter((e) => e.en_nomina !== false && e.fecha_ingreso <= sumarIso(hoy, -15) && !marcasDe(e).some((m) => m.fecha_hora.slice(0, 10) >= sumarIso(hoy, -15)));
+    if (sinMarcar.length) avisos.push({ nivel: 'aviso', titulo: 'No marcan hace más de 15 días', detalle: 'Si ya no trabajan, ponles fecha de retiro en Empleados para que no salgan en la nómina.', nombres: lista(sinMarcar, nombreEmpleado), accion: { texto: 'Ir a Empleados', fn: () => mostrarVista('empleados') } });
+
+    // 6. Vacaciones acumuladas
+    const vac = activos.map((e) => ({ e, ...C.vacacionesAcumuladas({ empleado: e, novedades: novedades.filter((n) => n.empleado_id === e.id), hoy }) }));
+    const muchas = vac.filter((v) => v.pendientes >= 15 && v.diasTrabajados >= 360);
+    if (muchas.length) avisos.push({ nivel: 'aviso', titulo: 'Vacaciones acumuladas', detalle: 'Tienen un periodo completo (15 días hábiles) o más sin disfrutar. La ley permite acumular hasta 2 periodos.', nombres: muchas.sort((a, b) => b.pendientes - a.pendientes).map((v) => `${nombreEmpleado(v.e)} · ${v.pendientes} días`) });
+
+    // 7. Cumpleaños de los próximos 7 días
+    const cumple = activos.filter((e) => e.fecha_nacimiento).filter((e) => { for (let i = 0; i < 7; i++) if (sumarIso(hoy, i).slice(5) === e.fecha_nacimiento.slice(5)) return true; return false; });
+    if (cumple.length) avisos.push({ nivel: 'info', titulo: 'Cumpleaños de esta semana', detalle: '', nombres: cumple.map((e) => `${nombreEmpleado(e)} · ${fechaLarga(hoy.slice(0, 4) + e.fecha_nacimiento.slice(4))}`) });
+
+    // Prima y dotación
+    const enNomina = activos.filter((e) => e.en_nomina !== false);
+    const prima = enNomina.map((e) => ({ e, ...C.primaServicios({ empleado: e, empresa, parametros: estado.parametros, hoy }) }));
+    const p = C.parametroVigente(estado.parametros, hoy);
+    const dotacion = enNomina.filter((e) => +e.salario <= 2 * p.smmlv && C.dias360(e.fecha_ingreso, hoy) >= 90);
+
+    // Banco de horas acumulado desde la fecha de la empresa
+    const banco = marcan.map((e) => {
+      const propias = marcasDe(e);
+      const liq = C.liquidarEmpleado({ empleado: e, empresa, parametros: estado.parametros, inicio: desdeBanco, fin: hoy, marcaciones: propias, novedades: novedades.filter((n) => n.empleado_id === e.id) });
+      const rep = C.reporteAsistencia({ liquidado: liq, empleado: e, empresa, parametros: estado.parametros, inicio: desdeBanco, fin: hoy, hoy });
+      return { e, ...rep.totales };
+    });
+    const obligaciones = C.obligacionesLaborales(hoy, 13);
+    return { hoy, avisos, obligaciones, prima, dotacion, vac, banco, desdeBanco };
+  }
+
+  async function pintarHumana() {
+    const empresa = empresaActual(); if (!empresa) return;
+    $('#th-contenido').innerHTML = '<div class="vacio"><h2>Revisando…</h2></div>';
+    const d = await intentar(() => datosHumana(empresa));
+    if (!d) return;
+    thDatos = d;
+    const urg = d.avisos.filter((a) => a.nivel !== 'info').length;
+    const badge = $('#badge-humana'); badge.hidden = !urg; badge.textContent = urg;
+    const prox = d.obligaciones[0];
+    const totPrima = d.prima.reduce((t, x) => t + x.valor, 0);
+    const deben = d.banco.filter((b) => b.diferencia <= -0.25).length, debemos = d.banco.filter((b) => b.diferencia >= 0.25).length;
+    $('#th-resumen').innerHTML = [
+      ['Avisos', String(urg), urg ? 'para revisar esta semana' : 'todo en orden'],
+      ['Próxima obligación', prox ? (prox.faltan === 0 ? 'Hoy' : `En ${prox.faltan} días`) : '—', prox ? `${prox.nombre} · ${fechaLarga(prox.fecha)}` : ''],
+      ['Prima del semestre', $f(totPrima), `${d.prima.length} personas · se paga máx. el ${fechaLarga(d.prima[0]?.pago || d.hoy)}`],
+      ['Banco de horas', `${deben} · ${debemos}`, 'nos deben · les debemos'],
+    ].map(([t, v, sub], i) => `<div class="cifra${i === 1 && prox && prox.faltan <= 10 ? ' destacada' : ''}"><span class="eyebrow">${t}</span><b>${esc(v)}</b><small>${esc(sub)}</small></div>`).join('');
+    pintarTabHumana();
+  }
+
+  function pintarTabHumana() {
+    const d = thDatos; if (!d) return;
+    $$('#th-tabs button').forEach((b) => b.classList.toggle('activa', b.dataset.th === thTab));
+    const c = $('#th-contenido');
+    if (thTab === 'avisos') {
+      const orden = { critico: 0, aviso: 1, info: 2 };
+      c.innerHTML = `<div class="th-grid">
+        <div class="th-avisos">${d.avisos.length ? d.avisos.sort((a, b) => orden[a.nivel] - orden[b.nivel]).map((a, i) => `
+          <div class="th-aviso th-${a.nivel}">
+            <div class="th-aviso-cab"><b>${esc(a.titulo)}</b>${a.accion ? `<button class="btn btn-mini btn-primario" type="button" data-th-accion="${i}">${esc(a.accion.texto)}</button>` : ''}</div>
+            ${a.detalle ? `<p class="nota">${esc(a.detalle)}</p>` : ''}
+            ${a.nombres && a.nombres.length ? `<details ${a.nombres.length <= 6 ? 'open' : ''}><summary>${a.nombres.length} persona${a.nombres.length > 1 ? 's' : ''}</summary><ul>${a.nombres.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : ''}
+          </div>`).join('') : '<div class="vacio"><h2>Todo en orden</h2><p>No hay descansos sin programar, contratos por vencer ni fichas incompletas.</p></div>'}</div>
+        <div class="th-calendario panel"><h3>Calendario de obligaciones</h3>
+          <ul class="th-fechas">${d.obligaciones.slice(0, 8).map((o) => `<li class="${o.faltan <= 10 ? 'pronto' : ''}"><span class="th-dia"><b>${+o.fecha.slice(8)}</b>${MESES[+o.fecha.slice(5, 7) - 1].slice(0, 3)}</span><div><b>${esc(o.nombre)}</b><small>${esc(o.detalle)}</small><small class="th-faltan">${o.faltan === 0 ? 'Hoy' : o.faltan === 1 ? 'Mañana' : `En ${o.faltan} días`}</small></div></li>`).join('')}</ul></div>
+      </div>`;
+      $$('[data-th-accion]').forEach((b) => b.addEventListener('click', () => d.avisos[+b.dataset.thAccion].accion.fn()));
+    } else if (thTab === 'prima') {
+      const p0 = d.prima[0];
+      c.innerHTML = `<div class="panel"><div class="th-cab"><div><h3>Prima de servicios · ${p0 ? `${fechaLarga(p0.inicio)} → ${fechaLarga(p0.fin)}` : ''}</h3><p class="nota">(Salario + auxilio de transporte) × días trabajados en el semestre ÷ 360. Se paga a más tardar el ${p0 ? fechaLarga(p0.pago) : ''}. Si alguien tuvo recargos o comisiones variables, la base es el promedio del semestre: revísalo antes de pagar.</p></div>
+        <button class="btn btn-primario" type="button" id="btn-th-prima">Descargar Excel</button></div>
+        <div class="tabla-envoltura"><table class="tabla"><thead><tr><th>Persona</th><th>Desde</th><th class="num">Días</th><th class="num">Salario</th><th class="num">Auxilio</th><th class="num">Prima</th></tr></thead>
+        <tbody>${d.prima.sort((a, b) => nombreEmpleado(a.e).localeCompare(nombreEmpleado(b.e))).map((x) => `<tr><td>${esc(nombreEmpleado(x.e))}${docProvisional(x.e) ? '<span class="sub">ficha incompleta</span>' : ''}</td><td>${fechaLarga(x.desde)}</td><td class="num">${x.dias}</td><td class="num">${$f(x.salario)}</td><td class="num">${$f(x.auxilio)}</td><td class="num"><b>${x.integral ? 'Integral' : $f(x.valor)}</b></td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="5">Total</td><td class="num"><b>${$f(d.prima.reduce((t, x) => t + x.valor, 0))}</b></td></tr></tfoot></table></div></div>
+        <div class="panel" style="margin-top:14px"><h3>Dotación</h3><p class="nota">Tienen derecho quienes ganan hasta 2 salarios mínimos y llevan 3 meses o más: un par de zapatos y un vestido de labor el 30 de abril, el 31 de agosto y el 20 de diciembre. No se puede pagar en dinero.</p>
+        <ul class="th-lista">${d.dotacion.map((e) => `<li>${esc(nombreEmpleado(e))}${e.area ? `<span class="sub">${esc(e.area)}</span>` : ''}</li>`).join('') || '<li class="tenue">Nadie tiene derecho todavía.</li>'}</ul>
+        <p class="nota">${d.dotacion.length} personas.</p></div>`;
+      $('#btn-th-prima').addEventListener('click', () => exportarHumana('prima'));
+    } else if (thTab === 'vacaciones') {
+      c.innerHTML = `<div class="panel"><div class="th-cab"><div><h3>Vacaciones</h3><p class="nota">15 días hábiles por cada año trabajado. Los días tomados salen de las novedades tipo «Vacaciones». Para registrar unas vacaciones ve a Novedades.</p></div>
+        <button class="btn btn-primario" type="button" id="btn-th-vac">Descargar Excel</button></div>
+        <div class="tabla-envoltura"><table class="tabla"><thead><tr><th>Persona</th><th>Ingreso</th><th class="num">Ganados</th><th class="num">Tomados</th><th class="num">Pendientes</th></tr></thead>
+        <tbody>${d.vac.sort((a, b) => b.pendientes - a.pendientes).map((v) => `<tr><td>${esc(nombreEmpleado(v.e))}</td><td>${fechaLarga(v.e.fecha_ingreso)}</td><td class="num">${v.ganados}</td><td class="num">${v.tomados}</td><td class="num"><b>${v.pendientes}</b>${v.pendientes >= 15 && v.diasTrabajados >= 360 ? ' <span class="chip chip-aviso">salir pronto</span>' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+      $('#btn-th-vac').addEventListener('click', () => exportarHumana('vacaciones'));
+    } else {
+      c.innerHTML = `<div class="panel"><div class="th-cab"><div><h3>Banco de horas · desde ${fechaLarga(d.desdeBanco)}</h3><p class="nota">Horas trabajadas frente a la jornada semanal, sumadas de todos los cortes. <b>Le debemos</b> = trabajó de más (se compensa con tiempo libre). <b>Nos debe</b> = trabajó de menos. La fecha de inicio se cambia en Ajustes → Empresas → Parámetros.</p></div>
+        <button class="btn btn-primario" type="button" id="btn-th-banco">Descargar Excel</button></div>
+        <div class="tabla-envoltura"><table class="tabla"><thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Jornada</th><th class="num">Saldo</th></tr></thead>
+        <tbody>${d.banco.sort((a, b) => a.diferencia - b.diferencia).map((b) => `<tr><td>${esc(nombreEmpleado(b.e))}</td><td class="num">${b.trabajados}</td><td class="num">${hh(b.horas)}</td><td class="num">${hh(b.esperado)}</td><td class="num"><span class="chip ${bancoClase(b.diferencia)}">${bancoTxt(b.diferencia)}</span></td></tr>`).join('')}</tbody></table></div></div>`;
+      $('#btn-th-banco').addEventListener('click', () => exportarHumana('banco'));
+    }
+    etiquetarTablas();
+  }
+  $$('#th-tabs button').forEach((b) => b.addEventListener('click', () => { thTab = b.dataset.th; pintarTabHumana(); }));
+
+  async function exportarHumana(que) {
+    const d = thDatos; if (!d) return;
+    try { await cargarXLSX(); } catch (e) { aviso(e.message); return; }
+    let filas, nombre;
+    if (que === 'prima') {
+      filas = d.prima.map((x) => ({ Nombre: nombreEmpleado(x.e), Cédula: x.e.documento, Área: x.e.area || '', Desde: x.desde, 'Días del semestre': x.dias, Salario: x.salario, 'Auxilio de transporte': x.auxilio, Base: x.base, Prima: x.valor }));
+      filas.push({ Nombre: 'TOTAL', Prima: d.prima.reduce((t, x) => t + x.valor, 0) });
+      const dot = d.dotacion.map((e) => ({ Nombre: nombreEmpleado(e), Cédula: e.documento, Área: e.area || '', Salario: +e.salario, Ingreso: e.fecha_ingreso }));
+      const libro = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), 'Prima');
+      XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(dot.length ? dot : [{ Nota: 'Sin personas con derecho' }]), 'Dotación');
+      nombre = `Prima_y_dotacion_${d.hoy}.xlsx`; XLSX.writeFile(libro, nombre); aviso('Archivo generado: ' + nombre); return;
+    }
+    if (que === 'vacaciones') { filas = d.vac.map((v) => ({ Nombre: nombreEmpleado(v.e), Cédula: v.e.documento, Ingreso: v.e.fecha_ingreso, 'Días trabajados': v.diasTrabajados, 'Días ganados': v.ganados, 'Días tomados': v.tomados, 'Días pendientes': v.pendientes })); nombre = `Vacaciones_${d.hoy}.xlsx`; }
+    else { filas = d.banco.map((b) => ({ Nombre: nombreEmpleado(b.e), Área: b.e.area || '', 'Días trabajados': b.trabajados, 'Horas trabajadas': Math.round(b.horas * 100) / 100, 'Horas de la jornada': Math.round(b.esperado * 100) / 100, 'Saldo (+ le debemos / − nos debe)': Math.round(b.diferencia * 100) / 100 })); nombre = `Banco_de_horas_${d.hoy}.xlsx`; }
+    const libro = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), 'Datos');
+    XLSX.writeFile(libro, nombre); aviso('Archivo generado: ' + nombre);
+  }
 
   // ------------------------------------------------------------------
   // Reporte de asistencia: por persona y por día, con almuerzo, recargos,
@@ -962,7 +1167,7 @@
       const w = semanaDe(d.fecha);
       if (w && w !== semanaActual) {
         semanaActual = w;
-        html += `<tr class="fila-semana"><td colspan="11"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+        html += `<tr class="fila-semana"><td colspan="11"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}${w.sinDescanso ? ' <span class="chip chip-critico">Sin día de descanso</span>' : ''}</td></tr>`;
       }
       if (d.estado === 'fuera' || d.estado === 'futuro') return;
       const [txt, cls] = ESTADO_DIA[d.estado] || ['', ''];
@@ -1262,6 +1467,10 @@
     { nombre: 'tipo_contrato', etiqueta: 'Contrato', tipo: 'select', opciones: [['indefinido', 'Término indefinido'], ['fijo', 'Término fijo'], ['obra_labor', 'Obra o labor'], ['aprendizaje', 'Aprendizaje']] },
     { nombre: 'fecha_ingreso', etiqueta: 'Fecha de ingreso', tipo: 'date', requerido: true },
     { nombre: 'fecha_retiro', etiqueta: 'Fecha de retiro', tipo: 'date' },
+    { nombre: 'fecha_fin_contrato', etiqueta: 'Fin del contrato (si es fijo)', tipo: 'date' },
+    { nombre: 'fecha_nacimiento', etiqueta: 'Fecha de nacimiento', tipo: 'date' },
+    { nombre: 'celular', etiqueta: 'Celular (para enviarle el desprendible)', tipo: 'tel', ayuda: '3001234567' },
+    { nombre: 'correo', etiqueta: 'Correo', tipo: 'email' },
     { nombre: 'dias_laborales_semana', etiqueta: 'Días laborales por semana', tipo: 'number', defecto: 6 },
     { nombre: 'codigo_biometrico', etiqueta: 'Código en el biométrico' },
     { nombre: 'arl_riesgo', etiqueta: 'Riesgo ARL', tipo: 'select', opciones: [[1, 'I · 0,522 %'], [2, 'II · 1,044 %'], [3, 'III · 2,436 %'], [4, 'IV · 4,35 %'], [5, 'V · 6,96 %']] },
@@ -1603,6 +1812,7 @@
     { nombre: 'exonerada_aportes', etiqueta: 'Exonerada de salud empleador, SENA e ICBF (art. 114-1 E.T.)', tipo: 'check', defecto: true, ancho: true },
     { tipo: 'texto', html: '<h4 class="ancho titulo-form">Cómo paga a su gente</h4>' },
     { nombre: 'periodicidad', etiqueta: 'Periodicidad de pago', tipo: 'select', opciones: [['quincenal', 'Quincenal'], ['mensual', 'Mensual']] },
+    { nombre: 'banco_horas_desde', etiqueta: 'Banco de horas: contar desde', tipo: 'date', nota: 'Desde qué fecha se suman las horas a favor o en contra' },
     { nombre: 'dia_corte', etiqueta: 'Día en que cierra el 1er corte', tipo: 'number', min: 1, max: 27, ayuda: 'Vacío = 1–15 y 16–fin de mes', nota: 'Ej. 13: cortes del 29 al 13 y del 14 al 28' },
     { nombre: 'forma_pago', etiqueta: 'Forma de pago habitual', tipo: 'select', opciones: [['mensual', 'Salario mensual fijo'], ['dia', 'Por día trabajado (jornal)'], ['hora', 'Por hora trabajada']] },
     { nombre: 'medio_pago', etiqueta: 'Medio de pago habitual', tipo: 'select', opciones: [['transferencia', 'Transferencia bancaria'], ['billetera', 'Nequi / Daviplata'], ['efectivo', 'Efectivo'], ['cheque', 'Cheque']] },

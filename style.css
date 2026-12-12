@@ -570,3 +570,53 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); -webkit-backdrop-filter: blu
 }
 .barra-usuario .btn-tema { flex: 0 0 36px; width: 36px; font-size: 1.05rem; line-height: 1; color: var(--tinta); background: var(--superficie-3); }
 .login-enlaces { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+
+/* ---------- Talento humano ---------- */
+.badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--critico); color: #fff; font: 700 0.72rem/20px var(--fuente); text-align: center; }
+.pestanas button.activa .badge { background: #fff; color: var(--sello); }
+.th-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: var(--r-l); background: var(--superficie); box-shadow: var(--sombra-suave); border-left: 4px solid var(--aviso-marca); }
+.th-banner:empty { display: none; }
+.th-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+.th-avisos { display: grid; gap: 10px; }
+.th-aviso { background: var(--superficie); border-radius: var(--r-l); padding: 14px 16px; box-shadow: var(--sombra-suave); border-left: 4px solid var(--sello); }
+.th-aviso.th-critico { border-left-color: var(--critico); }
+.th-aviso.th-aviso { border-left-color: var(--aviso-marca); }
+.th-aviso-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.th-aviso .nota { margin-top: 4px; }
+.th-aviso details { margin-top: 6px; }
+.th-aviso summary { cursor: pointer; color: var(--sello); font-weight: 600; font-size: 0.9rem; }
+.th-aviso ul { margin: 6px 0 0; padding-left: 18px; columns: 2 260px; font-size: 0.9rem; color: var(--tinta-suave); }
+.th-calendario h3 { margin-bottom: 10px; }
+.th-fechas { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.th-fechas li { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: start; }
+.th-fechas small { display: block; color: var(--tinta-suave); font-size: 0.82rem; }
+.th-fechas .th-faltan { color: var(--sello); font-weight: 600; }
+.th-fechas li.pronto .th-faltan { color: var(--critico); }
+.th-dia { display: grid; place-items: center; background: var(--superficie-3); border-radius: 12px; padding: 4px 0; font-size: 0.72rem; text-transform: uppercase; color: var(--tinta-suave); }
+.th-dia b { font-size: 1.3rem; color: var(--tinta); line-height: 1.1; }
+.th-fechas li.pronto .th-dia { background: var(--critico-suave); }
+.th-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+.th-lista { columns: 3 220px; margin: 8px 0; padding-left: 18px; }
+.th-lista .sub { color: var(--tinta-suave); font-size: 0.8rem; margin-left: 6px; }
+#vista-humana .encabezado-vista { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
+@media (max-width: 900px) { .th-grid { grid-template-columns: 1fr; } .th-cab { flex-direction: column; } }
+
+/* Imprimir solo el desprendible */
+@media print {
+  body.imprimiendo-desprendible .barra, body.imprimiendo-desprendible .pestanas, body.imprimiendo-desprendible .controles,
+  body.imprimiendo-desprendible #resumen, body.imprimiendo-desprendible .tabla-envoltura:not(#detalle .tabla-envoltura),
+  body.imprimiendo-desprendible .acciones-fila, body.imprimiendo-desprendible .alertas { display: none !important; }
+  body.imprimiendo-desprendible .contenido { margin: 0 !important; padding: 0 !important; }
+}
+
+/* Celular: la barra de pestañas se puede deslizar y los nombres no se cortan */
+@media (max-width: 760px) {
+  .pestanas { overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+  .pestanas::-webkit-scrollbar { display: none; }
+  .pestanas button { flex: 0 0 76px; min-width: 76px; }
+  .pestanas button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 72px; font-size: 0.7rem; }
+  .badge { position: absolute; top: 4px; right: 10px; margin: 0; }
+  .pestanas button { position: relative; }
+}
+.controles select { min-width: 0; }
+.controles .campo select { text-overflow: ellipsis; }
