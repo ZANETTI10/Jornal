@@ -761,7 +761,58 @@
   const hh = (h) => { const n = Math.round((+h || 0) * 100) / 100; if (!n) return '0 h'; const H = Math.floor(Math.abs(n)), M = Math.round((Math.abs(n) - H) * 60); return `${n < 0 ? '−' : ''}${H} h${M ? ` ${String(M).padStart(2, '0')}` : ''}`; };
   const bancoTxt = (d) => (Math.abs(d) < 0.25 ? 'Al día' : d > 0 ? `Le debemos ${hh(d)}` : `Nos debe ${hh(-d)}`);
   const bancoClase = (d) => (Math.abs(d) < 0.25 ? 'chip-ok' : d > 0 ? 'chip-info' : 'chip-aviso');
-  let repDatos = null;
+  let repDatos = null, repAbrir = null;
+
+  // Corregir un día desde el reporte: la persona vino y no marcó (o le falta una marcación),
+  // o el día fue descanso, permiso, incapacidad o vacaciones. Queda como marcación manual
+  // (con el motivo) o como horario de ese día, y el reporte se recalcula.
+  $('#rep-lista').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-corregir]'); if (!b) return;
+    const p = repDatos && repDatos.filas.find((x) => x.empleado_id === b.dataset.emp);
+    const e = estado.empleados.find((x) => x.id === b.dataset.emp);
+    if (!p || !e) return;
+    const fecha = b.dataset.corregir;
+    const dia = p.dias.find((x) => x.fecha === fecha) || {};
+    const yaMarco = p.marcaciones.filter((m) => m.fecha_hora.slice(0, 10) === fecha).map((m) => m.fecha_hora.slice(11, 16));
+    const t = dia.turnos || [];
+    abrirDialogo({
+      titulo: `${nombreEmpleado(e)} · ${fechaLarga(fecha)}`,
+      campos: [
+        { tipo: 'texto', html: `<p class="ancho nota">${yaMarco.length ? `Marcaciones de ese día: <b class="mono">${yaMarco.join(' · ')}</b>. Escribe solo las que faltan (las que ya están no se repiten).` : 'Ese día no tiene marcaciones.'}</p>` },
+        { nombre: 'que', etiqueta: '¿Qué pasó ese día?', tipo: 'select', ancho: true, opciones: [['vino', 'Vino a trabajar: poner sus horas'], ['descanso', 'Era su día de descanso'], ['permiso', 'Tuvo permiso'], ['incapacidad', 'Estaba incapacitado'], ['vacaciones', 'Estaba de vacaciones']] },
+        { nombre: 'entrada', etiqueta: 'Entrada', tipo: 'time', defecto: t[0] ? t[0].e : '' },
+        { nombre: 'sale_almuerzo', etiqueta: 'Salió a almorzar', tipo: 'time', defecto: t.length > 1 ? t[0].s : '' },
+        { nombre: 'regresa', etiqueta: 'Regresó', tipo: 'time', defecto: t.length > 1 ? t[1].e : '' },
+        { nombre: 'salida', etiqueta: 'Salida', tipo: 'time', defecto: t.length ? t[t.length - 1].s : '' },
+        { nombre: 'motivo', etiqueta: 'Motivo o quién lo confirmó', ancho: true, ayuda: 'Ej. Olvidó marcar, lo confirma el jefe de cocina' },
+      ],
+      textoGuardar: 'Guardar corrección',
+      alGuardar: async (d) => {
+        if (d.que === 'vino') {
+          const horas = [['entrada', d.entrada], ['salida', d.sale_almuerzo], ['entrada', d.regresa], ['salida', d.salida]].filter(([, h]) => h);
+          if (!horas.length) throw new Error('Escribe al menos una hora.');
+          const codigo = String(e.codigo_biometrico || 'M-' + e.id.slice(0, 8));
+          let dia2 = fecha, prev = null;
+          const filas = [];
+          for (const [tipo, h] of horas) {
+            if (prev && h < prev) dia2 = C.isoDia(C.sumarDias(C.aFecha(dia2), 1)); // turno que pasa la medianoche
+            prev = h;
+            if (dia2 === fecha && yaMarco.includes(h)) continue;
+            filas.push({ empresa_id: estado.empresaId, empleado_id: e.id, codigo_biometrico: codigo, fecha_hora: `${dia2} ${h}:00`, tipo, origen: 'manual', anulada: false, observacion: d.motivo || 'Corregido desde el reporte' });
+          }
+          if (filas.length) await db.insertar('marcaciones', filas);
+          aviso(filas.length ? `Se agregaron ${filas.length} marcaciones` : 'Esas horas ya estaban marcadas');
+        } else {
+          const ya = (await db.listar('horarios', { eq: { empleado_id: e.id, fecha } }))[0];
+          const fila = { estado: d.que, funcion: d.motivo || null, am_entrada: null, am_salida: null, pm_entrada: null, pm_salida: null };
+          if (ya) await db.actualizar('horarios', ya.id, fila);
+          else await db.insertar('horarios', [{ ...fila, empresa_id: estado.empresaId, empleado_id: e.id, fecha }]);
+          aviso('Día guardado como ' + d.que);
+        }
+        invalidarDatos(); repAbrir = e.id; pintarReporte();
+      },
+    });
+  });
 
   async function calcularReporte(empresa, r) {
     const margenIni = C.isoDia(C.sumarDias(C.aFecha(r.inicio), -1));
@@ -873,17 +924,18 @@
       const p = repDatos.filas.find((x) => x.empleado_id === det.dataset.id);
       det.querySelector('.rp-cuerpo').innerHTML = detallePersonaReporte(p);
     }));
+    if (repAbrir) { const det = $(`#rep-lista details[data-id="${repAbrir}"]`); if (det) { det.open = true; det.scrollIntoView({ block: 'nearest' }); } repAbrir = null; }
   }
 
   function detallePersonaReporte(p) {
     const semanaDe = (f) => p.semanas.find((w) => w.desde <= f && f <= w.hasta);
-    let html = '<div class="tabla-envoltura"><table class="tabla tabla-rep"><thead><tr><th>Día</th><th>Estado</th><th>Marcaciones</th><th>Almuerzo</th><th>Horas</th><th>Nocturnas</th><th>Dom/fest</th><th>Extra</th><th>Programado</th><th>Observaciones</th></tr></thead><tbody>';
+    let html = '<div class="tabla-envoltura"><table class="tabla tabla-rep"><thead><tr><th>Día</th><th>Estado</th><th>Marcaciones</th><th>Almuerzo</th><th>Horas</th><th>Nocturnas</th><th>Dom/fest</th><th>Extra</th><th>Programado</th><th>Observaciones</th><th></th></tr></thead><tbody>';
     let semanaActual = null;
     p.dias.forEach((d) => {
       const w = semanaDe(d.fecha);
       if (w && w !== semanaActual) {
         semanaActual = w;
-        html += `<tr class="fila-semana"><td colspan="10"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+        html += `<tr class="fila-semana"><td colspan="11"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
       }
       if (d.estado === 'fuera' || d.estado === 'futuro') return;
       const [txt, cls] = ESTADO_DIA[d.estado] || ['', ''];
@@ -898,7 +950,8 @@
         <td class="num">${d.domFest ? hh(d.domFest) : ''}</td>
         <td class="num">${d.extra ? hh(d.extra) : ''}</td>
         <td>${esc(d.programado || '')}</td>
-        <td>${esc(d.obs.join(' · '))}</td></tr>`;
+        <td>${esc(d.obs.join(' · '))}</td>
+        <td>${d.estado !== 'trabajo' || d.incompleta ? `<button class="btn btn-mini" type="button" data-corregir="${d.fecha}" data-emp="${p.empleado_id}">Corregir</button>` : `<button class="btn btn-mini btn-fantasma" type="button" data-corregir="${d.fecha}" data-emp="${p.empleado_id}" title="Agregar o ajustar marcaciones de este día">Ajustar</button>`}</td></tr>`;
     });
     html += '</tbody></table></div>';
     return html;
