@@ -72,6 +72,8 @@
         return j;
       },
       async recuperarClave(email, volverA) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: volverA }); fallo(error); },
+      // Entrar sin contraseña: llega un enlace al correo (solo para usuarios que ya existen)
+      async enlaceIngreso(email, volverA) { const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: volverA, shouldCreateUser: false } }); fallo(error); },
       async invitar(datos) {
         const s = await this.sesion();
         const r = await fetch(`${cfg.SUPABASE_URL}/functions/v1/invitar-usuario`, {
@@ -114,7 +116,7 @@
       async sesion() { return { user: { email: 'demo@soporteti.co' } }; },
       async entrar() {}, async salir() {},
       tipoEnlace: null,
-      async cambiarClave() {}, async recuperarClave() {},
+      async cambiarClave() {}, async recuperarClave() {}, async enlaceIngreso() {},
       async gestionarUsuarios(d) {
         t.accesos = t.accesos || [];
         if (d.accion === 'crear') { const id = 'u' + (++seq); t.accesos.push({ usuario_id: id, email: aCorreo(d.usuario), usuario: normalizarUsuario(d.usuario), nombre: d.nombre, rol: d.rol, empresa_id: d.empresa_id, debe_cambiar: true }); return { ok: true, usuario_id: id, usuario: normalizarUsuario(d.usuario) }; }

@@ -436,3 +436,137 @@ select:disabled { opacity: 1; background: transparent !important; border-color: 
 .btn-enlace:hover { text-decoration: underline; }
 #rep-resumen { grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); }
 #rep-resumen .cifra b { font-size: 1.4rem; }
+
+/* =====================================================================
+   ESTILO IPHONE (dic 2026)
+   Claro u oscuro según el teléfono o el computador (o el botón ☀/☾ de arriba).
+   Colores y formas del sistema de Apple: fondo agrupado gris, tarjetas blancas
+   redondeadas, azul del sistema para lo que se toca, letra del sistema.
+   ===================================================================== */
+:root, :root[data-tema="claro"] {
+  color-scheme: light;
+  --papel: #f2f2f7;
+  --superficie: #ffffff;
+  --superficie-2: #f7f7fa;
+  --superficie-3: #ececf1;
+  --tinta: #1c1c1e;
+  --tinta-suave: #6e6e73;
+  --linea: #e5e5ea;
+  --linea-suave: #efeff4;
+  --borde-control: #d1d1d6;
+  --sello: #007aff;
+  --sello-fuerte: #0062cc;
+  --sello-suave: #e5f0ff;
+  --sello-tinta: #ffffff;
+  --ok: #248a3d;
+  --ok-suave: #e3f5e8;
+  --aviso: #b25000;
+  --aviso-suave: #fff3e0;
+  --aviso-marca: #ff9500;
+  --critico: #d70015;
+  --critico-suave: #ffe9eb;
+  --foco: #007aff;
+  --fuente: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --fuente-titulo: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
+  --r-s: 10px;
+  --r: 14px;
+  --r-l: 20px;
+  --sombra: 0 10px 30px rgba(0, 0, 0, 0.10);
+  --sombra-suave: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.05);
+  --vidrio: rgba(249, 249, 251, 0.78);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="claro"]) {
+    color-scheme: dark;
+    --papel: #000000; --superficie: #1c1c1e; --superficie-2: #232326; --superficie-3: #2c2c2e;
+    --tinta: #f5f5f7; --tinta-suave: #98989f; --linea: #2c2c2e; --linea-suave: #222224; --borde-control: #3a3a3c;
+    --sello: #0a84ff; --sello-fuerte: #409cff; --sello-suave: #0a2547; --sello-tinta: #ffffff;
+    --ok: #30d158; --ok-suave: #0e2a17; --aviso: #ffb340; --aviso-suave: #2e2210; --aviso-marca: #ff9f0a;
+    --critico: #ff6961; --critico-suave: #3a1414; --foco: #0a84ff;
+    --sombra: 0 12px 34px rgba(0, 0, 0, 0.6); --sombra-suave: none; --vidrio: rgba(22, 22, 24, 0.78);
+  }
+}
+:root[data-tema="oscuro"] {
+  color-scheme: dark;
+  --papel: #000000; --superficie: #1c1c1e; --superficie-2: #232326; --superficie-3: #2c2c2e;
+  --tinta: #f5f5f7; --tinta-suave: #98989f; --linea: #2c2c2e; --linea-suave: #222224; --borde-control: #3a3a3c;
+  --sello: #0a84ff; --sello-fuerte: #409cff; --sello-suave: #0a2547; --sello-tinta: #ffffff;
+  --ok: #30d158; --ok-suave: #0e2a17; --aviso: #ffb340; --aviso-suave: #2e2210; --aviso-marca: #ff9f0a;
+  --critico: #ff6961; --critico-suave: #3a1414; --foco: #0a84ff;
+  --sombra: 0 12px 34px rgba(0, 0, 0, 0.6); --sombra-suave: none; --vidrio: rgba(22, 22, 24, 0.78);
+}
+
+body { font-size: 15px; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: var(--fuente-titulo); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.35rem; }
+
+/* Barra de arriba y menú: vidrio esmerilado como en iOS */
+.barra { background: var(--vidrio); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--linea); box-shadow: none; }
+.pestanas { background: var(--papel); border-right: 1px solid var(--linea); padding-top: 12px; }
+.pestanas button { border-radius: 10px; margin: 1px 8px; font-weight: 500; color: var(--tinta); }
+.pestanas button svg { color: var(--sello); }
+.pestanas button:hover { background: var(--superficie-3); }
+.pestanas button.activa { background: var(--sello); color: #fff; }
+.pestanas button.activa svg { color: #fff; }
+.pestanas button.activa::before { display: none; }
+.ir-marcar { background: var(--sello) !important; color: #fff !important; border-radius: 12px; }
+.marca-sello { background: linear-gradient(160deg, #34aadc, #007aff); color: #fff; border: 0; border-radius: 10px; }
+.marca strong { font-family: var(--fuente-titulo); font-weight: 700; letter-spacing: -0.02em; }
+
+/* Tarjetas: blancas, redondeadas, sin bordes duros */
+.cifra, .panel, .detalle, .alerta, .rep-persona, .alerta-rep, .controles, .tablero, .en-vivo, .bloque, .vacio, .login-caja, .tabla-envoltura {
+  border: 0; border-radius: var(--r-l); background: var(--superficie); box-shadow: var(--sombra-suave);
+}
+.cifra.destacada { background: var(--sello); color: #fff; }
+.cifra.destacada b, .cifra.destacada small, .cifra.destacada .eyebrow { color: #fff; }
+.cifra.destacada::before, .login-caja::before { display: none; }
+.cifra b { font-family: var(--fuente-titulo); font-weight: 700; letter-spacing: -0.02em; }
+.eyebrow { text-transform: none; letter-spacing: 0; font-weight: 500; }
+
+/* Campos y botones del sistema */
+input, select, textarea { border-radius: 10px; border: 1px solid var(--borde-control); background: var(--superficie); min-height: 40px; }
+input:focus, select:focus, textarea:focus { border-color: var(--sello); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sello) 22%, transparent); outline: none; }
+.btn { border-radius: 999px; font-weight: 600; border: 0; background: var(--superficie-3); color: var(--sello); min-height: 38px; padding: 8px 18px; }
+.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--superficie-3) 80%, var(--sello) 8%); }
+.btn-primario { background: var(--sello); color: #fff; }
+.btn-primario:hover:not(:disabled) { background: var(--sello-fuerte); }
+.btn-fantasma { background: transparent; color: var(--sello); }
+.btn-peligro { background: var(--critico-suave); color: var(--critico); }
+.btn-mini { min-height: 30px; padding: 4px 12px; font-size: 0.85rem; }
+.chip { border-radius: 999px; font-weight: 600; border: 0; }
+.subnav { background: var(--superficie-3); border-radius: 10px; padding: 2px; display: inline-flex; gap: 2px; border: 0; }
+.subnav button { border-radius: 8px; border: 0; background: transparent; color: var(--tinta); font-weight: 500; }
+.subnav button.activa { background: var(--superficie); color: var(--tinta); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+/* Tablas como listas de iOS */
+.tabla th { background: transparent; color: var(--tinta-suave); font-weight: 600; text-transform: none; letter-spacing: 0; border-bottom: 1px solid var(--linea); }
+.tabla td { border-bottom: 1px solid var(--linea-suave); }
+.tabla tbody tr:hover td { background: var(--superficie-2); }
+.tabla-rep .fila-semana td { background: var(--superficie-3); }
+
+/* Diálogos tipo hoja de iOS */
+dialog { border: 0; border-radius: var(--r-l); background: var(--superficie); box-shadow: var(--sombra); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* Ingreso */
+.login { background: var(--papel); }
+.login-caja { padding: 32px 28px; box-shadow: var(--sombra); }
+
+/* Reporte con el nuevo estilo */
+.rep-persona summary:hover { background: var(--superficie-2); }
+.alerta-rep.ar-malo, .alerta-rep.ar-aviso { background: var(--superficie); border-left: 4px solid var(--critico); }
+.alerta-rep.ar-aviso { border-left-color: var(--aviso-marca); }
+.alerta-rep.ar-info { border-left: 4px solid var(--sello); }
+
+/* Botón de claro / oscuro */
+.btn-tema { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; font-size: 1rem; }
+
+/* Celular: barra de pestañas abajo como en iPhone */
+@media (max-width: 760px) {
+  .pestanas { background: var(--vidrio); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-top: 1px solid var(--linea); border-right: 0; padding-top: 0; }
+  .pestanas button { margin: 0; background: transparent !important; color: var(--tinta-suave) !important; }
+  .pestanas button svg { color: var(--tinta-suave) !important; }
+  .pestanas button.activa, .pestanas button.activa svg { color: var(--sello) !important; }
+}
+.barra-usuario .btn-tema { flex: 0 0 36px; width: 36px; font-size: 1.05rem; line-height: 1; color: var(--tinta); background: var(--superficie-3); }
+.login-enlaces { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }

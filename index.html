@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://klsomxbzefbqugotglmh.supabase.co wss://klsomxbzefbqugotglmh.supabase.co https://cdn.jsdelivr.net; media-src 'self' blob: mediastream:; worker-src 'self' blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#111823">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>Jornal</title>
 <link rel="preload" href="sora.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=20261212b">
+<link rel="stylesheet" href="style.css?v=20261212d">
 </head>
 <body>
 <!--CUERPO-->
@@ -24,7 +25,10 @@
     <p id="login-error" class="error" hidden></p>
     <button class="btn btn-primario" type="submit">Entrar</button>
     <a class="btn btn-marcar-login" href="marcar.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10.5" r="2.5"/><path d="M8 16.5c.8-1.6 2.3-2.5 4-2.5s3.2.9 4 2.5"/></svg><span>Marcar asistencia con rostro</span></a>
-    <button id="btn-olvide" class="btn-enlace" type="button">¿Olvidaste tu contraseña?</button>
+    <div class="login-enlaces">
+      <button id="btn-enlace-correo" class="btn-enlace" type="button">Entrar sin contraseña (enlace a mi correo)</button>
+      <button id="btn-olvide" class="btn-enlace" type="button">¿Olvidaste tu contraseña?</button>
+    </div>
     <p id="login-nota" class="nota" aria-live="polite">Entra con tu usuario o con tu correo.</p>
   </form>
 </div>
@@ -53,6 +57,7 @@
     <div class="barra-usuario">
       <span id="chip-demo" class="chip chip-aviso" hidden>Modo demo · datos de ejemplo</span>
       <span id="usuario-nombre" class="usuario"></span>
+      <button id="btn-tema" class="btn btn-fantasma btn-tema" type="button" title="Tema: automático" aria-label="Cambiar entre claro y oscuro">◐</button>
       <button id="btn-salir" class="btn btn-fantasma" type="button">Salir</button>
     </div>
   </header>
@@ -249,10 +254,10 @@
 <!--/CUERPO-->
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261212b"></script>
-<script src="calculo.js?v=20261212b"></script>
-<script src="datos.js?v=20261212b"></script>
-<script src="rostro.js?v=20261212b"></script>
-<script src="app.js?v=20261212b"></script>
+<script src="config.js?v=20261212d"></script>
+<script src="calculo.js?v=20261212d"></script>
+<script src="datos.js?v=20261212d"></script>
+<script src="rostro.js?v=20261212d"></script>
+<script src="app.js?v=20261212d"></script>
 </body>
 </html>

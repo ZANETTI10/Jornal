@@ -41,6 +41,22 @@
   // ------------------------------------------------------------------
   // Arranque y sesión
   // ------------------------------------------------------------------
+  // Tema claro / oscuro / automático (sigue al teléfono o al computador)
+  const TEMAS = [['auto', '◐', 'automático'], ['claro', '☀', 'claro'], ['oscuro', '☾', 'oscuro']];
+  function aplicarTema(t) {
+    if (t === 'auto') document.documentElement.removeAttribute('data-tema'); else document.documentElement.dataset.tema = t;
+    const x = TEMAS.find((y) => y[0] === t) || TEMAS[0];
+    const b = $('#btn-tema'); if (b) { b.textContent = x[1]; b.title = 'Tema: ' + x[2]; }
+  }
+  let temaActual = 'auto';
+  try { temaActual = localStorage.getItem('jornal-tema') || 'auto'; } catch (e) { /* sin almacenamiento */ }
+  aplicarTema(temaActual);
+  $('#btn-tema').addEventListener('click', () => {
+    temaActual = TEMAS[(TEMAS.findIndex((y) => y[0] === temaActual) + 1) % TEMAS.length][0];
+    try { localStorage.setItem('jornal-tema', temaActual); } catch (e) { /* sin almacenamiento */ }
+    aplicarTema(temaActual);
+  });
+
   // Llegó desde el correo de "Olvidé mi contraseña": al entrar se pide crear una nueva
   const VIENE_DE_RECUPERAR = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
   async function iniciar() {
@@ -103,6 +119,17 @@
     catch (e) { err.textContent = 'Usuario o contraseña incorrectos.'; err.hidden = false; }
   });
   // Olvidé mi contraseña: con correo real llega un enlace; con usuario sin correo, la restablece el administrador
+  $('#btn-enlace-correo').addEventListener('click', async () => {
+    const nota = $('#login-nota');
+    const u = $('#login-email').value.trim();
+    if (!u.includes('@') || /@jornal\.local$/i.test(u)) { nota.textContent = 'Escribe tu correo (el de tu cuenta de Jornal) y vuelve a tocar «Entrar sin contraseña».'; $('#login-email').focus(); return; }
+    try {
+      await db.enlaceIngreso(u, location.origin + location.pathname);
+      nota.textContent = `Listo: si ${u} tiene cuenta en Jornal, te llegó un correo con un botón para entrar. Ábrelo en este mismo equipo.`;
+    } catch (e) {
+      nota.textContent = /rate|seconds|too many/i.test(e.message) ? 'Ya se envió un correo hace poco. Espera unos minutos.' : /signups|not allowed|not found/i.test(e.message) ? 'Ese correo no tiene cuenta en Jornal.' : 'No se pudo enviar el correo: ' + e.message;
+    }
+  });
   $('#btn-olvide').addEventListener('click', async () => {
     const nota = $('#login-nota');
     const u = $('#login-email').value.trim();
