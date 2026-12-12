@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#111823">
 <title>Jornal</title>
 <link rel="preload" href="sora.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=20261103e">
+<link rel="stylesheet" href="style.css?v=20261212a">
 </head>
 <body>
 <!--CUERPO-->
@@ -17,14 +17,15 @@
   <form id="form-login" class="login-caja">
     <div class="marca"><span class="marca-sello" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9a6 6 0 0 1 12 0v3"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0V13c0 2.5-.6 4.6-1.7 6.5"/><path d="M12 10v3.5c0 2-.5 3.8-1.6 5.3"/><path d="M6 13c0 2-.3 3.5-1 5"/><path d="M18 15.5c-.1 1.2-.3 2.3-.7 3.5"/></svg></span><div><strong>Jornal</strong><small>Nómina y asistencia · Soporte TI</small></div></div>
     <p id="login-empresa" class="login-empresa" hidden></p>
-    <label for="login-email">Usuario</label>
+    <label for="login-email">Usuario o correo</label>
     <input id="login-email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="login-clave">Contraseña</label>
     <input id="login-clave" type="password" autocomplete="current-password" required>
     <p id="login-error" class="error" hidden></p>
     <button class="btn btn-primario" type="submit">Entrar</button>
     <a class="btn btn-marcar-login" href="marcar.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10.5" r="2.5"/><path d="M8 16.5c.8-1.6 2.3-2.5 4-2.5s3.2.9 4 2.5"/></svg><span>Marcar asistencia con rostro</span></a>
-    <p id="login-nota" class="nota">¿Olvidaste tu contraseña o no tienes usuario? Pídeselo a Soporte TI.</p>
+    <button id="btn-olvide" class="btn-enlace" type="button">¿Olvidaste tu contraseña?</button>
+    <p id="login-nota" class="nota" aria-live="polite">Entra con tu usuario o con tu correo.</p>
   </form>
 </div>
 
@@ -32,7 +33,7 @@
   <form id="form-clave" class="login-caja">
     <div class="marca"><span class="marca-sello" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9a6 6 0 0 1 12 0v3"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0V13c0 2.5-.6 4.6-1.7 6.5"/><path d="M12 10v3.5c0 2-.5 3.8-1.6 5.3"/><path d="M6 13c0 2-.3 3.5-1 5"/><path d="M18 15.5c-.1 1.2-.3 2.3-.7 3.5"/></svg></span><div><strong>Jornal</strong><small>Nómina y asistencia · Soporte TI</small></div></div>
     <h2 id="clave-titulo">Cambia tu contraseña</h2>
-    <p class="nota">Estás usando una contraseña temporal. Crea una nueva de mínimo 10 caracteres, con letras y números; solo tú la vas a conocer.</p>
+    <p id="clave-explica" class="nota">Estás usando una contraseña temporal. Crea una nueva de mínimo 10 caracteres, con letras y números; solo tú la vas a conocer.</p>
     <label for="clave-nueva">Contraseña nueva</label>
     <input id="clave-nueva" type="password" autocomplete="new-password" minlength="10" required>
     <label for="clave-repite">Repite la contraseña</label>
@@ -59,6 +60,7 @@
   <nav class="pestanas" aria-label="Secciones">
     <button type="button" data-vista="tablero" class="activa" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/></svg><span>Tablero</span></button>
     <button type="button" data-vista="asistencia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Asistencia</span></button>
+    <button type="button" data-vista="reporte"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Reporte</span></button>
     <button type="button" data-vista="empleados"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8"/><path d="M17.5 14.9c1.9.6 3.1 2.2 3.5 4.6"/></svg><span>Empleados</span></button>
     <button type="button" data-vista="horarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="M8 13.5h3M13 13.5h3M8 16.5h3"/></svg><span>Horarios</span></button>
     <button type="button" data-vista="novedades"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M14.5 3.5V7.5h4"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>Novedades</span></button>
@@ -106,6 +108,26 @@
       </div>
       <div class="tabla-envoltura"><table id="tabla-liq" class="tabla" hidden></table></div>
       <aside id="detalle" class="detalle" hidden></aside>
+    </section>
+
+    <!-- REPORTE DE ASISTENCIA -->
+    <section id="vista-reporte" class="vista" hidden>
+      <div class="controles">
+        <div class="campo"><label for="rep-mes">Mes</label><input id="rep-mes" type="month"></div>
+        <div class="campo"><label for="rep-tramo">Periodo</label>
+          <select id="rep-tramo"><option value="q1">1ª quincena</option><option value="q2">2ª quincena</option><option value="mes">Mes completo</option></select></div>
+        <div class="campo"><label for="rep-filtro">Mostrar</label>
+          <select id="rep-filtro"><option value="todos">Todas las personas</option><option value="faltas">Con faltas</option><option value="incompletas">Les falta marcar</option><option value="debe">Nos deben horas</option><option value="debemos">Les debemos horas</option></select></div>
+        <div class="campo"><label for="rep-area">Área</label><select id="rep-area"></select></div>
+        <div class="campo"><label for="rep-buscar">Buscar</label><input id="rep-buscar" type="search" placeholder="Nombre o código"></div>
+        <div class="acciones">
+          <button id="btn-rep-excel" class="btn btn-primario" type="button" disabled>Descargar Excel</button>
+        </div>
+      </div>
+      <p id="rep-rango" class="nota mono"></p>
+      <div id="rep-alertas"></div>
+      <div id="rep-resumen" class="resumen"></div>
+      <div id="rep-lista" class="rep-lista"><div class="vacio"><h2>Cargando…</h2></div></div>
     </section>
 
     <!-- ASISTENCIA -->
@@ -227,10 +249,10 @@
 <!--/CUERPO-->
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261103e"></script>
-<script src="calculo.js?v=20261103e"></script>
-<script src="datos.js?v=20261103e"></script>
-<script src="rostro.js?v=20261103e"></script>
-<script src="app.js?v=20261103e"></script>
+<script src="config.js?v=20261212a"></script>
+<script src="calculo.js?v=20261212a"></script>
+<script src="datos.js?v=20261212a"></script>
+<script src="rostro.js?v=20261212a"></script>
+<script src="app.js?v=20261212a"></script>
 </body>
 </html>

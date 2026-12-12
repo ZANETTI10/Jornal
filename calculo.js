@@ -166,12 +166,13 @@
     const c = fila.map(norm);
     const buscar = (re) => c.findIndex((x) => re.test(x));
     const col = {
-      id: buscar(/^(id|ac-?no\.?|no\.?|user ?id|c[o]digo|codigo|enroll ?(number|id)|numero|pin|id de usuario|id empleado)$/),
-      nombre: buscar(/^(nombre|name|nombres|empleado|nombre completo)$/),
-      fechaHora: buscar(/^(fecha ?\/ ?hora|fecha y hora|date ?\/ ?time|datetime|time|fecha hora|marcacion|hora de marcacion)$/),
+      id: buscar(/^(id|ac-?no\.?|no\.?|user ?id|c[o]digo|codigo|enroll ?(number|id)|numero|pin|id de usuario|id empleado|id del empleado|id de empleado|employee ?(id|no\.?)|person ?id|no\. de empleado|numero de empleado)$/),
+      nombre: buscar(/^(nombre|name|nombres|empleado|nombre completo|person ?name|nombre de la persona)$/),
+      fechaHora: buscar(/^(fecha ?\/ ?hora|fecha y hora|date ?\/ ?time|datetime|time|fecha hora|marcacion|hora de marcacion|event ?time|authentication ?time|hora del evento|tiempo)$/),
       fecha: buscar(/^(fecha|date)$/),
       hora: buscar(/^(hora|time|hora de registro)$/),
-      tipo: buscar(/^(estado|state|tipo|status|check ?type|tipo de marcacion|entrada\/salida|e\/s)$/),
+      tipo: buscar(/^(estado|state|tipo|status|check ?type|tipo de marcacion|entrada\/salida|e\/s|attendance ?status|estado de asistencia)$/),
+      evento: buscar(/^(event ?types?|tipo de evento|tipos de evento|evento|authentication ?result|resultado)$/),
     };
     const valido = col.id >= 0 && (col.fechaHora >= 0 || (col.fecha >= 0 && col.hora >= 0));
     return valido ? col : null;
@@ -200,8 +201,8 @@
   function tipoMarcacion(v) {
     const t = norm(v);
     if (!t) return null;
-    if (/^(entrada|in|check ?in|c\/in|ingreso|e|0)$/.test(t)) return 'entrada';
-    if (/^(salida|out|check ?out|c\/out|egreso|s|1)$/.test(t)) return 'salida';
+    if (/^(entrada|in|check ?in|c\/in|ingreso|e|0|break ?in|overtime ?in|regreso)$/.test(t)) return 'entrada';
+    if (/^(salida|out|check ?out|c\/out|egreso|s|1|break ?out|overtime ?out)$/.test(t)) return 'salida';
     return null;
   }
   function leerFilasBiometrico(filas) {
@@ -212,7 +213,12 @@
     for (let i = filaEnc + 1; i < filas.length; i++) {
       const f = filas[i] || [];
       const codigo = String(f[col.id] ?? '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
-      if (!codigo) continue;                                   // filas de pie de página / vacías
+      if (!codigo || !/[0-9a-z]/i.test(codigo)) continue;      // filas de pie de página / vacías / eventos de la puerta ("--")
+      // Hikvision: solo cuentan las autenticaciones exitosas (no "Door Locked" ni intentos fallidos)
+      if (col.evento >= 0) {
+        const ev = norm(f[col.evento]);
+        if (ev && (/fail|fall|deni|no coincide|mismatch|invalid|inval|timeout|door|puerta|alarm/.test(ev) || !/authent|autentic|verif|pass|valid|aprob|exito|check|asist/.test(ev))) continue;
+      }
       let fh = col.fechaHora >= 0 ? textoAFechaHora(f[col.fechaHora]) : null;
       if (!fh && col.fecha >= 0) {
         const fecha = textoAFechaHora(f[col.fecha]);
@@ -561,6 +567,121 @@
     };
   }
 
+  // ------------------------------------------------------------------
+  // Reporte de asistencia de una persona: día por día y por semana.
+  // Usa lo que ya calculó liquidarEmpleado (turnos y horas por concepto) y
+  // le suma: almuerzo (tiempo entre turnos del mismo día), faltas, llegadas
+  // tarde contra lo programado, y el banco de horas de cada semana
+  // (horas trabajadas frente a la jornada: + le debemos, − nos debe).
+  // ------------------------------------------------------------------
+  const DIAS_SEM = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const aMin = (hhmm) => { const [h, m] = String(hhmm || '').split(':').map(Number); return h * 60 + (m || 0); };
+  const sumaC = (o, cs) => Math.round(cs.reduce((t, c) => t + (o[c] || 0), 0) * 100) / 100;
+  function reporteAsistencia({ liquidado, empleado, empresa, horarios = [], parametros, inicio, fin, hoy }) {
+    const reglas = reglasEmpresa(empresa);
+    const tolerancia = empresa && empresa.tolerancia_min != null ? +empresa.tolerancia_min : 10;
+    const diasLab = +empleado.dias_laborales_semana || 6;
+    const hoyIso = hoy || isoDia(new Date(Date.now() - 5 * 3600e3));
+    const desde = empleado.fecha_ingreso > inicio ? empleado.fecha_ingreso : inicio;
+    let hasta = empleado.fecha_retiro && empleado.fecha_retiro < fin ? empleado.fecha_retiro : fin;
+    if (hasta > hoyIso) hasta = hoyIso;
+    const porFecha = new Map((liquidado.detalleDias || []).map((d) => [d.fecha, d]));
+    const horPorFecha = new Map(horarios.map((h) => [String(h.fecha).slice(0, 10), h]));
+    const incompletas = new Map();
+    (liquidado.inconsistencias || []).forEach((x) => { if (!incompletas.has(x.fecha)) incompletas.set(x.fecha, []); incompletas.get(x.fecha).push(x); });
+
+    const dias = [];
+    for (let f = aFecha(inicio); isoDia(f) <= fin; f = sumarDias(f, 1)) {
+      const fecha = isoDia(f);
+      const d = porFecha.get(fecha);
+      const h = horPorFecha.get(fecha);
+      const dia = { fecha, dia: DIAS_SEM[f.getUTCDay()], festivo: nombreFestivo(fecha), dominical: f.getUTCDay() === 0, obs: [] };
+      if (fecha < desde || fecha > hasta) { dia.estado = fecha > hoyIso ? 'futuro' : 'fuera'; dias.push(dia); continue; }
+      if (h) dia.programado = h.estado !== 'trabaja' ? h.estado
+        : [h.am_entrada && h.am_salida ? `${String(h.am_entrada).slice(0, 5)}–${String(h.am_salida).slice(0, 5)}` : '', h.pm_entrada && h.pm_salida ? `${String(h.pm_entrada).slice(0, 5)}–${String(h.pm_salida).slice(0, 5)}` : ''].filter(Boolean).join(' y ') || 'trabaja';
+      if (d) {
+        const turnos = d.turnos.map((t) => { const [e, s] = t.split('–'); return { e, s }; });
+        dia.turnos = turnos;
+        dia.entrada = turnos[0].e; dia.salida = turnos[turnos.length - 1].s;
+        dia.almuerzos = [];
+        for (let i = 1; i < turnos.length; i++) {
+          let g = aMin(turnos[i].e) - aMin(turnos[i - 1].s); if (g < 0) g += 1440;
+          if (g > 0 && g < 240) dia.almuerzos.push(g);
+        }
+        dia.almuerzo = dia.almuerzos.reduce((a, b) => a + b, 0);
+        dia.horas = sumaC(d.horas, Object.keys(CONCEPTOS));
+        dia.nocturnas = sumaC(d.horas, ['RN', 'RNDF', 'HEN', 'HENDF']);
+        dia.domFest = sumaC(d.horas, ['RDF', 'RNDF', 'HEDDF', 'HENDF']);
+        dia.extra = sumaC(d.horas, EXTRAS_C);
+        dia.valor = d.valor;
+        dia.estado = 'trabajo';
+        if (d.avisos) dia.obs.push(...d.avisos);
+        if (h && h.estado === 'trabaja' && h.am_entrada) {
+          const tarde = aMin(dia.entrada) - aMin(String(h.am_entrada).slice(0, 5));
+          if (tarde > tolerancia && tarde < 600) { dia.tarde = tarde; dia.obs.push(`Llegó ${tarde} min tarde`); }
+        }
+        if (h && h.estado === 'descanso') dia.obs.push('Trabajó en su día de descanso');
+      } else if (h && h.estado !== 'trabaja') {
+        dia.estado = h.estado === 'descanso' ? 'descanso' : 'novedad';
+      } else if (h && h.estado === 'trabaja') {
+        dia.estado = 'falta'; dia.obs.push('Tenía turno y no marcó');
+      } else {
+        dia.estado = 'sin_marcar';
+      }
+      const inc = incompletas.get(fecha);
+      if (inc) {
+        dia.incompleta = true; inc.forEach((x) => dia.obs.push(`${x.hora.slice(11, 16)} · ${x.motivo}`));
+        // Vino pero le falta una marcación: no es falta, es un día por corregir
+        if (dia.estado === 'sin_marcar' || dia.estado === 'falta') { dia.estado = 'incompleto'; dia.obs = dia.obs.filter((o) => o !== 'Tenía turno y no marcó'); }
+      }
+      dias.push(dia);
+    }
+
+    // Semanas de lunes a domingo, solo con los días que cuentan (contrato y hasta hoy)
+    const semanas = [];
+    let actual = null;
+    for (const d of dias) {
+      const wd = aFecha(d.fecha).getUTCDay();
+      if (!actual || wd === 1) { actual = { desde: d.fecha, hasta: d.fecha, dias: [] }; semanas.push(actual); }
+      actual.hasta = d.fecha; actual.dias.push(d);
+    }
+    let faltasEstimadas = 0;
+    for (const w of semanas) {
+      const cuentan = w.dias.filter((d) => d.estado !== 'fuera' && d.estado !== 'futuro');
+      const p = conJornada(parametroVigente(parametros, w.hasta), reglas);
+      const sinNovedad = cuentan.filter((d) => d.estado !== 'novedad');
+      w.diasCuentan = cuentan.length;
+      w.trabajados = cuentan.filter((d) => d.estado === 'trabajo' || d.estado === 'incompleto').length;
+      w.horas = Math.round(cuentan.reduce((t, d) => t + (d.horas || 0), 0) * 100) / 100;
+      w.esperado = Math.round((p.jornada_semanal * sinNovedad.length / 7) * 100) / 100;
+      w.diferencia = Math.round((w.horas - w.esperado) * 100) / 100;
+      w.diasEsperados = Math.round(diasLab * sinNovedad.length / 7);
+      w.faltas = cuentan.filter((d) => d.estado === 'falta').length;
+      // Sin horario programado: si trabajó menos días de los esperados, los que faltan son posibles faltas
+      const sinProgramar = cuentan.filter((d) => d.estado === 'sin_marcar');
+      w.posiblesFaltas = sinProgramar.length ? Math.max(0, Math.min(sinProgramar.length, w.diasEsperados - w.trabajados - w.faltas)) : 0;
+      faltasEstimadas += w.posiblesFaltas;
+      delete w.dias;
+    }
+    const tot = (k) => Math.round(dias.reduce((t, d) => t + (d[k] || 0), 0) * 100) / 100;
+    const conAlmuerzo = dias.filter((d) => d.almuerzo > 0);
+    return {
+      empleado_id: empleado.id, nombre: `${empleado.nombres} ${empleado.apellidos || ''}`.trim(),
+      codigo: empleado.codigo_biometrico || '', area: empleado.area || '', cargo: empleado.cargo || '',
+      dias, semanas,
+      totales: {
+        horas: tot('horas'), nocturnas: tot('nocturnas'), domFest: tot('domFest'), extra: tot('extra'),
+        esperado: Math.round(semanas.reduce((t, w) => t + w.esperado, 0) * 100) / 100,
+        diferencia: Math.round(semanas.reduce((t, w) => t + w.diferencia, 0) * 100) / 100,
+        trabajados: dias.filter((d) => d.estado === 'trabajo' || d.estado === 'incompleto').length,
+        faltas: dias.filter((d) => d.estado === 'falta').length, posiblesFaltas: faltasEstimadas,
+        incompletas: dias.filter((d) => d.incompleta).length, tardes: dias.filter((d) => d.tarde).length,
+        almuerzoProm: conAlmuerzo.length ? Math.round(conAlmuerzo.reduce((t, d) => t + d.almuerzo, 0) / conAlmuerzo.length) : 0,
+        valorRecargos: Object.values(liquidado.valores || {}).reduce((t, v) => t + v, 0),
+      },
+    };
+  }
+
   function liquidarPeriodo({ empresa, empleados, marcaciones, novedades = [], parametros, inicio, fin }) {
     const antes = isoDia(sumarDias(aFecha(inicio), -1));
     const despues = isoDia(sumarDias(aFecha(fin), 1));
@@ -589,7 +710,7 @@
     CONCEPTOS, aFecha, isoDia, isoHora, sumarDias, dias360,
     domingoPascua, festivosColombia, nombreFestivo, esDominicalOFestivo,
     parametroVigente, leerArchivoBiometrico, leerFilasBiometrico, emparejarMarcaciones, clasificarTurnos,
-    liquidarEmpleado, liquidarPeriodo, horasMes, FORMAS_PAGO, reglasEmpresa, formaPagoDe, factorConcepto,
+    liquidarEmpleado, liquidarPeriodo, reporteAsistencia, horasMes, FORMAS_PAGO, reglasEmpresa, formaPagoDe, factorConcepto,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.JornalCalc = api;

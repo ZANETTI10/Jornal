@@ -668,3 +668,10 @@ alter table public.empleados add column if not exists medio_pago text;
 alter table public.empleados add column if not exists banco text;
 alter table public.empleados add column if not exists tipo_cuenta text;
 alter table public.empleados add column if not exists numero_cuenta text;
+
+-- =====================================================================
+-- 21. Cortes de nómina por empresa (dic 2026)
+--     dia_corte = día en que cierra el 1er corte. Ej. 13 → cortes del 29 al 13 y del 14 al 28.
+--     Vacío = quincenas de calendario (1–15 y 16–fin de mes).
+-- =====================================================================
+alter table public.empresas add column if not exists dia_corte int check (dia_corte between 1 and 27);

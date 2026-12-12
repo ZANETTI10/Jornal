@@ -41,6 +41,8 @@
   // ------------------------------------------------------------------
   // Arranque y sesión
   // ------------------------------------------------------------------
+  // Llegó desde el correo de "Olvidé mi contraseña": al entrar se pide crear una nueva
+  const VIENE_DE_RECUPERAR = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
   async function iniciar() {
     const sesion = await db.sesion();
     if (!sesion) {
@@ -57,6 +59,13 @@
     }
     $('#pantalla-login').hidden = true;
     estado.perfil = await db.perfil();
+    if (VIENE_DE_RECUPERAR && !estado.claveLista) {
+      $('#clave-titulo').textContent = 'Crea tu contraseña nueva';
+      $('#clave-explica').textContent = 'Escribe una contraseña nueva de mínimo 10 caracteres, con letras y números. Con ella vas a entrar de ahora en adelante.';
+      $('#pantalla-clave').hidden = false; $('#app').hidden = true;
+      history.replaceState(null, '', location.pathname + location.search.replace(/[?&]type=recovery/, ''));
+      return;
+    }
     if (estado.perfil.debeCambiar && !estado.claveLista) {
       // contraseña temporal asignada por el administrador: debe cambiarla antes de seguir
       $('#pantalla-clave').hidden = false; $('#app').hidden = true;
@@ -92,6 +101,22 @@
     const err = $('#login-error'); err.hidden = true;
     try { await db.entrar($('#login-email').value.trim(), $('#login-clave').value); iniciar(); }
     catch (e) { err.textContent = 'Usuario o contraseña incorrectos.'; err.hidden = false; }
+  });
+  // Olvidé mi contraseña: con correo real llega un enlace; con usuario sin correo, la restablece el administrador
+  $('#btn-olvide').addEventListener('click', async () => {
+    const nota = $('#login-nota');
+    const u = $('#login-email').value.trim();
+    if (!u) { nota.textContent = 'Escribe primero tu usuario o tu correo, y vuelve a tocar «¿Olvidaste tu contraseña?».'; $('#login-email').focus(); return; }
+    if (!u.includes('@') || /@jornal\.local$/i.test(u)) {
+      nota.textContent = 'Tu usuario no tiene correo. Pídele al administrador de Jornal que te ponga una contraseña temporal (Ajustes → Usuarios → Restablecer contraseña). Al entrar con ella, Jornal te pide crear la tuya.';
+      return;
+    }
+    try {
+      await db.recuperarClave(u, location.origin + location.pathname);
+      nota.textContent = `Si ${u} tiene cuenta en Jornal, te llegó un correo con un enlace para crear una contraseña nueva. Revisa también la carpeta de spam.`;
+    } catch (e) {
+      nota.textContent = /rate|seconds|too many/i.test(e.message) ? 'Ya se envió un correo hace poco. Espera unos minutos y vuelve a intentar.' : 'No se pudo enviar el correo: ' + e.message;
+    }
   });
   $('#btn-salir').addEventListener('click', async () => { await db.salir(); location.reload(); });
 
@@ -139,6 +164,7 @@
   document.querySelectorAll('.ir-marcar').forEach((a) => a.addEventListener('click', () => { if (estado.empresaId) a.href = 'marcar.html?empresa=' + estado.empresaId; }));
   $('#sel-empresa').addEventListener('change', async (ev) => {
     estado.empresaId = ev.target.value; limpiarLiquidacion();
+    prepararPeriodo();
     await cargarEmpleados(); refrescarVistaActual();
   });
 
@@ -164,7 +190,7 @@
     refrescarVistaActual();
   }
   function refrescarVistaActual() {
-    ({ tablero: pintarTablero, horarios: pintarHorarios, empleados: pintarEmpleados, empresas: pintarEmpresas, novedades: pintarNovedades, parametros: pintarParametros, asistencia: verAsistencia, usuarios: pintarUsuarios }[vistaActual] || (() => {}))();
+    ({ tablero: pintarTablero, horarios: pintarHorarios, empleados: pintarEmpleados, empresas: pintarEmpresas, novedades: pintarNovedades, parametros: pintarParametros, asistencia: verAsistencia, usuarios: pintarUsuarios, reporte: pintarReporte }[vistaActual] || (() => {}))();
   }
   $$('.pestanas button, #subnav-admin button').forEach((b) => b.addEventListener('click', () => mostrarVista(b.dataset.vista)));
 
@@ -195,37 +221,77 @@
   // ------------------------------------------------------------------
   // Periodo de liquidación
   // ------------------------------------------------------------------
+  // Cortes de la empresa: sin día de corte, quincenas de calendario (1–15 y 16–fin).
+  // Con día de corte (p. ej. 13 en La Rufina): 1er corte del 29 del mes anterior al 13,
+  // 2º corte del 14 al 28. Lo que se paga el 15 es el corte que cierra el 13.
+  const diaCorte = () => { const d = +(empresaActual() || {}).dia_corte; return d >= 1 && d <= 27 ? d : null; };
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const isoDe = (a, m, d) => `${a}-${pad2(m)}-${pad2(d)}`;
+  const ultimoDia = (a, m) => new Date(Date.UTC(a, m, 0)).getUTCDate();
+  const finQ2 = (a, m, dc) => Math.min(dc + 15, ultimoDia(a, m));
+  const mesAnterior = (a, m) => (m === 1 ? [a - 1, 12] : [a, m - 1]);
+  function rangoDe(a, m, t) {
+    const dc = diaCorte();
+    if (!dc) {
+      if (t === 'q1') return { inicio: isoDe(a, m, 1), fin: isoDe(a, m, 15), a, m, t };
+      if (t === 'q2') return { inicio: isoDe(a, m, 16), fin: isoDe(a, m, ultimoDia(a, m)), a, m, t };
+      return { inicio: isoDe(a, m, 1), fin: isoDe(a, m, ultimoDia(a, m)), a, m, t };
+    }
+    const [pa, pm] = mesAnterior(a, m);
+    const iniQ1 = C.isoDia(C.sumarDias(C.aFecha(isoDe(pa, pm, finQ2(pa, pm, dc))), 1));
+    if (t === 'q1') return { inicio: iniQ1, fin: isoDe(a, m, dc), a, m, t };
+    if (t === 'q2') return { inicio: isoDe(a, m, dc + 1), fin: isoDe(a, m, finQ2(a, m, dc)), a, m, t };
+    return { inicio: iniQ1, fin: isoDe(a, m, finQ2(a, m, dc)), a, m, t };
+  }
+  const fechaCorta = (iso) => `${+iso.slice(8)} ${MESES[+iso.slice(5, 7) - 1].slice(0, 3)}`;
+  // Los nombres de las opciones dicen las fechas reales del corte
+  function etiquetarTramos() {
+    ['liq', 'tab', 'rep'].forEach((pref) => {
+      const [a, m] = ($('#' + pref + '-mes').value || '').split('-').map(Number);
+      const sel = $('#' + pref + '-tramo'); if (!sel) return;
+      [...sel.options].forEach((o) => {
+        const base = { q1: diaCorte() ? '1er corte' : '1ª quincena', q2: diaCorte() ? '2º corte' : '2ª quincena', mes: 'Mes completo' }[o.value];
+        if (!a) { o.textContent = base; return; }
+        const r = rangoDe(a, m, o.value);
+        o.textContent = `${base} · ${fechaCorta(r.inicio)} → ${fechaCorta(r.fin)}`;
+      });
+    });
+  }
   function prepararPeriodo() {
-    // por defecto: la última quincena cerrada
     const hoy = new Date(); const d = hoy.getDate();
     let anio = hoy.getFullYear(), mes = hoy.getMonth() + 1, tramo = 'q1';
-    if (d <= 15) { mes -= 1; tramo = 'q2'; if (mes === 0) { mes = 12; anio -= 1; } }
-    $('#liq-mes').value = `${anio}-${String(mes).padStart(2, '0')}`;
+    if (diaCorte()) {
+      // el corte que está por pagarse: el que contiene la fecha de hace dos días
+      const ref = C.isoDia(C.sumarDias(C.aFecha(isoDe(anio, mes, d)), -2));
+      const cand = [];
+      for (const [a, m] of [[anio, mes], mesSiguiente(anio, mes)]) for (const t of ['q1', 'q2']) cand.push(rangoDe(a, m, t));
+      const r = cand.find((x) => x.inicio <= ref && ref <= x.fin) || cand[0];
+      anio = r.a; mes = r.m; tramo = r.t;
+    } else if (d <= 15) { mes -= 1; tramo = 'q2'; if (mes === 0) { mes = 12; anio -= 1; } }
+    $('#liq-mes').value = `${anio}-${pad2(mes)}`;
     $('#liq-tramo').value = tramo;
     if (db.demo) { $('#liq-mes').value = '2026-09'; $('#liq-tramo').value = 'q2'; }
     $('#tab-mes').value = $('#liq-mes').value; $('#tab-tramo').value = $('#liq-tramo').value;
+    $('#rep-mes').value = $('#liq-mes').value; $('#rep-tramo').value = $('#liq-tramo').value;
+    etiquetarTramos();
     actualizarRango();
   }
+  const mesSiguiente = (a, m) => (m === 12 ? [a + 1, 1] : [a, m + 1]);
   function rangoPeriodo(pref = 'liq') {
     const [a, m] = $('#' + pref + '-mes').value.split('-').map(Number);
     if (!a) return null;
-    const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
-    const mm = String(m).padStart(2, '0');
-    const t = $('#' + pref + '-tramo').value;
-    if (t === 'q1') return { inicio: `${a}-${mm}-01`, fin: `${a}-${mm}-15` };
-    if (t === 'q2') return { inicio: `${a}-${mm}-16`, fin: `${a}-${mm}-${ultimo}` };
-    return { inicio: `${a}-${mm}-01`, fin: `${a}-${mm}-${ultimo}` };
+    return rangoDe(a, m, $('#' + pref + '-tramo').value);
   }
   function actualizarRango() {
     const r = rangoPeriodo();
     $('#liq-rango').textContent = r ? `${fechaLarga(r.inicio)} → ${fechaLarga(r.fin)} · ${C.dias360(r.inicio, r.fin)} días` : '—';
     limpiarLiquidacion();
   }
-  $('#liq-mes').addEventListener('change', actualizarRango);
+  $('#liq-mes').addEventListener('change', () => { etiquetarTramos(); actualizarRango(); });
   $('#liq-tramo').addEventListener('change', actualizarRango);
   ['#tab-mes', '#tab-tramo'].forEach((id) => $(id).addEventListener('change', () => {
     $('#liq-mes').value = $('#tab-mes').value; $('#liq-tramo').value = $('#tab-tramo').value;
-    actualizarRango(); pintarTablero();
+    etiquetarTramos(); actualizarRango(); pintarTablero();
   }));
 
   function limpiarLiquidacion() {
@@ -278,6 +344,11 @@
   const TOPE_EXTRA_DIA = 2, TOPE_EXTRA_SEMANA = 12;      // máximo legal de horas extra (CST art. 22 Ley 50/1990)
 
   function periodoAnterior(r) {
+    if (r.t) {
+      if (r.t === 'q2') return rangoDe(r.a, r.m, 'q1');
+      const [a, m] = mesAnterior(r.a, r.m);
+      return rangoDe(a, m, r.t === 'q1' ? 'q2' : 'mes');
+    }
     const ini = C.aFecha(r.inicio);
     const finAnt = C.isoDia(C.sumarDias(ini, -1));
     if (ini.getUTCDate() === 16) return { inicio: r.inicio.slice(0, 8) + '01', fin: finAnt };
@@ -285,9 +356,11 @@
     return { inicio: finAnt.slice(0, 8) + '01', fin: finAnt };
   }
   const etiquetaPeriodo = (r) => {
-    const mes = MESES[+r.inicio.slice(5, 7) - 1].slice(0, 3);
-    if (r.inicio.slice(8) === '16') return `2Q ${mes}`;
-    return C.dias360(r.inicio, r.fin) <= 15 ? `1Q ${mes}` : mes;
+    const mes = MESES[+(r.m ? pad2(r.m) : r.fin.slice(5, 7)) - 1].slice(0, 3);
+    const c = diaCorte() ? 'C' : 'Q';
+    if (r.t === 'q1') return `1${c} ${mes}`;
+    if (r.t === 'q2') return `2${c} ${mes}`;
+    return mes;
   };
 
   function metricas(L, r) {
@@ -673,6 +746,221 @@
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(conceptos), 'Conceptos');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(diario), 'Día a día');
     const nombre = `Nomina_${(empresaActual()?.nombre || 'empresa').replace(/[^\w]+/g, '_')}_${L.inicio}_${L.fin}.xlsx`;
+    try { XLSX.writeFile(libro, nombre); aviso('Archivo generado: ' + nombre); }
+    catch (e) { aviso('Este navegador bloqueó la descarga.'); }
+  });
+
+  // ------------------------------------------------------------------
+  // Reporte de asistencia: por persona y por día, con almuerzo, recargos,
+  // faltas y el banco de horas de cada semana. Se descarga en Excel.
+  // ------------------------------------------------------------------
+  const ESTADO_DIA = {
+    trabajo: ['Trabajó', ''], incompleto: ['Vino · incompleto', 'chip-aviso'], falta: ['Falta', 'chip-critico'], sin_marcar: ['Sin marcar', 'chip-tenue'],
+    descanso: ['Descanso', 'chip-tenue'], novedad: ['Novedad', 'chip-info'], fuera: ['', ''], futuro: ['', ''],
+  };
+  const hh = (h) => { const n = Math.round((+h || 0) * 100) / 100; if (!n) return '0 h'; const H = Math.floor(Math.abs(n)), M = Math.round((Math.abs(n) - H) * 60); return `${n < 0 ? '−' : ''}${H} h${M ? ` ${String(M).padStart(2, '0')}` : ''}`; };
+  const bancoTxt = (d) => (Math.abs(d) < 0.25 ? 'Al día' : d > 0 ? `Le debemos ${hh(d)}` : `Nos debe ${hh(-d)}`);
+  const bancoClase = (d) => (Math.abs(d) < 0.25 ? 'chip-ok' : d > 0 ? 'chip-info' : 'chip-aviso');
+  let repDatos = null;
+
+  async function calcularReporte(empresa, r) {
+    const margenIni = C.isoDia(C.sumarDias(C.aFecha(r.inicio), -1));
+    const margenFin = C.isoDia(C.sumarDias(C.aFecha(r.fin), 2));
+    const [marcaciones, novedades, horarios] = await Promise.all([
+      db.listar('marcaciones', { eq: { empresa_id: empresa.id, anulada: false }, gte: { fecha_hora: margenIni }, lte: { fecha_hora: margenFin } }),
+      db.listar('novedades', { eq: { empresa_id: empresa.id }, gte: { fecha: r.inicio }, lte: { fecha: r.fin } }),
+      db.listar('horarios', { eq: { empresa_id: empresa.id }, gte: { fecha: r.inicio }, lte: { fecha: r.fin } }).catch(() => []),
+    ]);
+    // Hasta dónde hay datos: si el reloj dejó de enviar (o el archivo llega hasta cierto día),
+    // los días siguientes no se cuentan como faltas ni como horas que nos deben.
+    const enPeriodo = marcaciones.map((m) => m.fecha_hora.slice(0, 10)).filter((f) => f >= r.inicio && f <= r.fin).sort();
+    const hoyCO = hoyLocal();
+    const datosHasta = enPeriodo.length ? (enPeriodo[enPeriodo.length - 1] < hoyCO ? enPeriodo[enPeriodo.length - 1] : hoyCO) : null;
+    const personas = estado.empleados.filter((e) => e.fecha_ingreso <= r.fin && (e.activo !== false || (e.fecha_retiro && e.fecha_retiro >= r.inicio)));
+    const filas = personas.map((e) => {
+      const propias = marcaciones.filter((m) => (m.empleado_id ? m.empleado_id === e.id : String(m.codigo_biometrico) === String(e.codigo_biometrico)));
+      const liquidado = C.liquidarEmpleado({
+        empleado: e, empresa, parametros: estado.parametros, inicio: r.inicio, fin: r.fin, marcaciones: propias,
+        novedades: novedades.filter((n) => n.empleado_id === e.id),
+      });
+      const rep = C.reporteAsistencia({ liquidado, empleado: e, empresa, horarios: horarios.filter((h) => h.empleado_id === e.id), parametros: estado.parametros, inicio: r.inicio, fin: r.fin, hoy: datosHasta || hoyCO });
+      rep.marcaciones = propias.filter((m) => m.fecha_hora.slice(0, 10) >= r.inicio && m.fecha_hora.slice(0, 10) <= r.fin).sort((a, b) => a.fecha_hora.localeCompare(b.fecha_hora));
+      rep.area = e.area || '';
+      return rep;
+    }).filter((x) => x.marcaciones.length || x.dias.some((d) => d.programado));
+    return { r, filas, datosHasta, hayDatos: enPeriodo.length > 0 };
+  }
+
+  async function pintarReporte() {
+    const empresa = empresaActual(); const r = rangoPeriodo('rep');
+    if (!empresa || !r) return;
+    $('#rep-rango').textContent = `${fechaLarga(r.inicio)} → ${fechaLarga(r.fin)}`;
+    $('#rep-alertas').innerHTML = ''; $('#rep-resumen').innerHTML = '';
+    const areas = areasEmpresa(); const sel = $('#rep-area'); const prev = sel.value;
+    sel.innerHTML = `<option value="">Todas</option>${areas.map((a) => `<option ${a === prev ? 'selected' : ''}>${esc(a)}</option>`).join('')}`;
+    $('#rep-lista').innerHTML = '<div class="vacio"><h2>Calculando…</h2></div>';
+    $('#btn-rep-excel').disabled = true;
+    const datos = await intentar(() => calcularReporte(empresa, r));
+    if (!datos) return;
+    repDatos = datos;
+    $('#btn-rep-excel').disabled = !datos.filas.length;
+    const corte = datos.datosHasta && datos.datosHasta < r.fin && datos.datosHasta < hoyLocal();
+    $('#rep-rango').textContent = `${fechaLarga(r.inicio)} → ${fechaLarga(r.fin)}` + (!datos.hayDatos ? ' · todavía no hay marcaciones en estas fechas'
+      : corte ? ` · hay marcaciones hasta el ${fechaLarga(datos.datosHasta)}; los días siguientes no se cuentan` : '');
+    pintarListaReporte();
+  }
+
+  function pintarListaReporte() {
+    if (!repDatos) return;
+    const q = ($('#rep-buscar').value || '').trim().toLowerCase();
+    const area = $('#rep-area').value; const filtro = $('#rep-filtro').value;
+    const base = repDatos.filas.filter((p) => (!area || p.area === area) && (!q || `${p.nombre} ${p.codigo}`.toLowerCase().includes(q)));
+    const lista = base.filter((p) => {
+      const t = p.totales;
+      if (filtro === 'faltas') return t.faltas + t.posiblesFaltas > 0;
+      if (filtro === 'incompletas') return t.incompletas > 0;
+      if (filtro === 'debe') return t.diferencia <= -0.25;
+      if (filtro === 'debemos') return t.diferencia >= 0.25;
+      return true;
+    }).sort((a, b) => ((b.totales.faltas + b.totales.posiblesFaltas + b.totales.incompletas) - (a.totales.faltas + a.totales.posiblesFaltas + a.totales.incompletas)) || a.nombre.localeCompare(b.nombre, 'es'));
+
+    // Resumen de arriba (sobre las personas visibles por área y búsqueda)
+    const suma = (k) => base.reduce((t, p) => t + p.totales[k], 0);
+    const deben = base.filter((p) => p.totales.diferencia <= -0.25), debemos = base.filter((p) => p.totales.diferencia >= 0.25);
+    $('#rep-resumen').innerHTML = [
+      ['Personas', base.length, `${suma('trabajados')} días trabajados`],
+      ['Horas trabajadas', hh(suma('horas')), `${hh(suma('nocturnas'))} nocturnas · ${hh(suma('domFest'))} dom/fest`],
+      ['Faltas', suma('faltas') + suma('posiblesFaltas'), suma('faltas') ? `${suma('faltas')} con turno programado` : 'días sin marcar de más'],
+      ['Les falta marcar', suma('incompletas'), 'entradas o salidas sin pareja'],
+      ['Nos deben', hh(-deben.reduce((t, p) => t + p.totales.diferencia, 0)), `${deben.length} personas`],
+      ['Les debemos', hh(debemos.reduce((t, p) => t + p.totales.diferencia, 0)), `${debemos.length} personas`],
+    ].map(([t, v, s]) => `<div class="cifra"><span class="eyebrow">${t}</span><b>${v}</b><small>${esc(s)}</small></div>`).join('');
+
+    // Alertas: quién faltó y a quién le falta marcar
+    const faltas = base.flatMap((p) => p.dias.filter((d) => d.estado === 'falta').map((d) => ({ p, d })));
+    const posibles = base.filter((p) => p.totales.posiblesFaltas > 0);
+    const incomp = base.flatMap((p) => p.dias.filter((d) => d.incompleta).map((d) => ({ p, d })));
+    $('#rep-alertas').innerHTML = (faltas.length || posibles.length || incomp.length) ? `<div class="rep-alertas">
+      ${faltas.length ? `<div class="alerta-rep ar-malo"><b>Faltaron con turno programado</b><ul>${faltas.slice(0, 40).map(({ p, d }) => `<li>${esc(p.nombre)} · ${fechaLarga(d.fecha)}</li>`).join('')}${faltas.length > 40 ? `<li>y ${faltas.length - 40} más…</li>` : ''}</ul></div>` : ''}
+      ${posibles.length ? `<div class="alerta-rep ar-aviso"><b>Trabajaron menos días de los esperados</b><ul>${posibles.slice(0, 40).map((p) => `<li>${esc(p.nombre)} · ${p.totales.posiblesFaltas} día${p.totales.posiblesFaltas > 1 ? 's' : ''} sin marcar de más</li>`).join('')}${posibles.length > 40 ? `<li>y ${posibles.length - 40} más…</li>` : ''}</ul></div>` : ''}
+      ${incomp.length ? `<div class="alerta-rep ar-info"><b>Les falta marcar entrada o salida</b><ul>${incomp.slice(0, 40).map(({ p, d }) => `<li>${esc(p.nombre)} · ${fechaLarga(d.fecha)}</li>`).join('')}${incomp.length > 40 ? `<li>y ${incomp.length - 40} más…</li>` : ''}</ul><small>Corrígelo en Asistencia → Marcación manual.</small></div>` : ''}
+    </div>` : '';
+
+    if (!lista.length) { $('#rep-lista').innerHTML = '<div class="vacio"><h2>No hay personas con ese filtro</h2><p>Revisa el periodo o que el reloj esté enviando las marcaciones.</p></div>'; return; }
+    $('#rep-lista').innerHTML = lista.map((p) => {
+      const t = p.totales;
+      const chips = [
+        t.faltas + t.posiblesFaltas ? `<span class="chip chip-critico">${t.faltas + t.posiblesFaltas} falta${t.faltas + t.posiblesFaltas > 1 ? 's' : ''}</span>` : '',
+        t.incompletas ? `<span class="chip chip-aviso">${t.incompletas} sin marcar salida/entrada</span>` : '',
+        t.tardes ? `<span class="chip chip-aviso">${t.tardes} llegada${t.tardes > 1 ? 's' : ''} tarde</span>` : '',
+        `<span class="chip ${bancoClase(t.diferencia)}">${bancoTxt(t.diferencia)}</span>`,
+      ].join('');
+      return `<details class="rep-persona" data-id="${p.empleado_id}">
+        <summary>
+          <div class="rp-nombre"><b>${esc(p.nombre)}</b><small>${esc([p.area, p.codigo ? 'Código ' + p.codigo : ''].filter(Boolean).join(' · '))}</small></div>
+          <div class="rp-cifra"><b>${t.trabajados}</b><small>días</small></div>
+          <div class="rp-cifra"><b>${hh(t.horas)}</b><small>de ${hh(t.esperado)}</small></div>
+          <div class="rp-cifra"><b>${hh(t.nocturnas)}</b><small>nocturnas</small></div>
+          <div class="rp-cifra"><b>${hh(t.domFest)}</b><small>dom/fest</small></div>
+          <div class="rp-chips">${chips}</div>
+        </summary>
+        <div class="rp-cuerpo"></div>
+      </details>`;
+    }).join('');
+    $$('#rep-lista details').forEach((det) => det.addEventListener('toggle', () => {
+      if (!det.open || det.dataset.pintado) return;
+      det.dataset.pintado = '1';
+      const p = repDatos.filas.find((x) => x.empleado_id === det.dataset.id);
+      det.querySelector('.rp-cuerpo').innerHTML = detallePersonaReporte(p);
+    }));
+  }
+
+  function detallePersonaReporte(p) {
+    const semanaDe = (f) => p.semanas.find((w) => w.desde <= f && f <= w.hasta);
+    let html = '<div class="tabla-envoltura"><table class="tabla tabla-rep"><thead><tr><th>Día</th><th>Estado</th><th>Marcaciones</th><th>Almuerzo</th><th>Horas</th><th>Nocturnas</th><th>Dom/fest</th><th>Extra</th><th>Programado</th><th>Observaciones</th></tr></thead><tbody>';
+    let semanaActual = null;
+    p.dias.forEach((d) => {
+      const w = semanaDe(d.fecha);
+      if (w && w !== semanaActual) {
+        semanaActual = w;
+        html += `<tr class="fila-semana"><td colspan="10"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+      }
+      if (d.estado === 'fuera' || d.estado === 'futuro') return;
+      const [txt, cls] = ESTADO_DIA[d.estado] || ['', ''];
+      const fest = d.festivo ? `<span class="sub">${esc(d.festivo)}</span>` : '';
+      html += `<tr class="${d.estado === 'falta' ? 'fila-falta' : d.estado === 'sin_marcar' || d.estado === 'descanso' ? 'fila-tenue' : ''}">
+        <td>${fechaLarga(d.fecha)}${fest}</td>
+        <td>${txt ? `<span class="chip ${cls}">${txt}</span>` : ''}${d.incompleta && d.estado !== 'incompleto' ? ' <span class="chip chip-aviso">Falta marcar</span>' : ''}</td>
+        <td class="mono">${(d.turnos || []).map((x) => `${x.e}–${x.s}`).join(' · ')}</td>
+        <td>${d.almuerzo ? `${d.almuerzo} min` : ''}</td>
+        <td class="num">${d.horas ? hh(d.horas) : ''}</td>
+        <td class="num">${d.nocturnas ? hh(d.nocturnas) : ''}</td>
+        <td class="num">${d.domFest ? hh(d.domFest) : ''}</td>
+        <td class="num">${d.extra ? hh(d.extra) : ''}</td>
+        <td>${esc(d.programado || '')}</td>
+        <td>${esc(d.obs.join(' · '))}</td></tr>`;
+    });
+    html += '</tbody></table></div>';
+    return html;
+  }
+
+  ['#rep-buscar', '#rep-area', '#rep-filtro'].forEach((id) => $(id).addEventListener(id === '#rep-buscar' ? 'input' : 'change', pintarListaReporte));
+  ['#rep-mes', '#rep-tramo'].forEach((id) => $(id).addEventListener('change', () => { etiquetarTramos(); pintarReporte(); }));
+
+  $('#btn-rep-excel').addEventListener('click', async () => {
+    if (!repDatos) return;
+    try { await cargarXLSX(); } catch (e) { aviso(e.message); return; }
+    const { r } = repDatos;
+    const area = $('#rep-area').value;
+    const filas = repDatos.filas.filter((p) => !area || p.area === area);
+    const fechaCO = (fh) => `${fh.slice(8, 10)}/${fh.slice(5, 7)}/${fh.slice(0, 4)} ${fh.slice(11, 16)}`;
+    const h2 = (v) => Math.round((+v || 0) * 100) / 100;
+    const resumen = filas.map((p) => ({
+      Código: p.codigo, Nombre: p.nombre, Área: p.area, 'Días trabajados': p.totales.trabajados,
+      Faltas: p.totales.faltas, 'Posibles faltas (días sin marcar de más)': p.totales.posiblesFaltas,
+      'Marcaciones incompletas': p.totales.incompletas, 'Llegadas tarde': p.totales.tardes,
+      'Horas trabajadas': h2(p.totales.horas), 'Horas de la jornada': h2(p.totales.esperado),
+      'Diferencia (+ le debemos / − nos debe)': h2(p.totales.diferencia),
+      'Horas nocturnas': h2(p.totales.nocturnas), 'Horas dominicales/festivas': h2(p.totales.domFest), 'Horas extra': h2(p.totales.extra),
+      'Almuerzo promedio (min)': p.totales.almuerzoProm, 'Valor recargos': Math.round(p.totales.valorRecargos),
+    }));
+    const diario = filas.flatMap((p) => p.dias.filter((d) => d.estado !== 'fuera' && d.estado !== 'futuro').map((d) => ({
+      Código: p.codigo, Nombre: p.nombre, Área: p.area, Fecha: `${d.fecha.slice(8)}/${d.fecha.slice(5, 7)}/${d.fecha.slice(0, 4)}`, Día: d.dia,
+      Festivo: d.festivo || (d.dominical ? 'Domingo' : ''), Estado: (ESTADO_DIA[d.estado] || [''])[0],
+      Entrada: d.entrada || '', 'Salida a almorzar': d.turnos && d.turnos.length > 1 ? d.turnos[0].s : '', 'Regreso': d.turnos && d.turnos.length > 1 ? d.turnos[1].e : '',
+      Salida: d.salida || '', 'Turnos': (d.turnos || []).map((x) => `${x.e}-${x.s}`).join(' / '), 'Almuerzo (min)': d.almuerzo || 0,
+      'Horas trabajadas': h2(d.horas), 'Horas nocturnas': h2(d.nocturnas), 'Horas dom/fest': h2(d.domFest), 'Horas extra': h2(d.extra),
+      Programado: d.programado || '', Observaciones: d.obs.join(' · '),
+    })));
+    const semanas = filas.flatMap((p) => p.semanas.filter((w) => w.diasCuentan).map((w) => ({
+      Nombre: p.nombre, Área: p.area, Desde: w.desde, Hasta: w.hasta, 'Días trabajados': w.trabajados,
+      'Horas trabajadas': h2(w.horas), 'Horas de la jornada': h2(w.esperado), 'Diferencia (+ le debemos / − nos debe)': h2(w.diferencia),
+      Faltas: w.faltas, 'Posibles faltas': w.posiblesFaltas,
+    })));
+    const faltas = filas.flatMap((p) => [
+      ...p.dias.filter((d) => d.estado === 'falta').map((d) => ({ Nombre: p.nombre, Área: p.area, Fecha: d.fecha, Día: d.dia, Motivo: 'Tenía turno programado y no marcó' })),
+      ...p.dias.filter((d) => d.incompleta).map((d) => ({ Nombre: p.nombre, Área: p.area, Fecha: d.fecha, Día: d.dia, Motivo: d.obs.filter((o) => /falta marcar|sin pareja/i.test(o)).join(' · ') || 'Marcación sin pareja' })),
+      ...p.semanas.filter((w) => w.posiblesFaltas).map((w) => ({ Nombre: p.nombre, Área: p.area, Fecha: `${w.desde} a ${w.hasta}`, Día: '', Motivo: `Trabajó ${w.trabajados} días; ${w.posiblesFaltas} día(s) sin marcar de más` })),
+    ]);
+    // Las marcaciones tal cual, en el mismo formato del reporte del reloj (ID, Nombre, Fecha / Hora, Estado)
+    const marcas = filas.flatMap((p) => {
+      const entradas = new Set(), salidas = new Set();
+      p.dias.forEach((d) => (d.turnos || []).forEach((x) => { entradas.add(`${d.fecha} ${x.e}`); }));
+      p.dias.forEach((d) => (d.turnos || []).forEach((x) => { salidas.add(x.s); }));
+      return p.marcaciones.map((m) => ({
+        ID: p.codigo, Nombre: p.nombre, 'Fecha / Hora': fechaCO(m.fecha_hora),
+        Estado: m.tipo === 'entrada' ? 'Entrada' : m.tipo === 'salida' ? 'Salida' : entradas.has(m.fecha_hora.slice(0, 16)) ? 'Entrada' : 'Salida',
+        'Tipo de Registro': m.origen === 'manual' ? 'Manual' : m.metodo === 'rostro' ? 'Rostro' : 'Normal',
+      }));
+    });
+    const libro = XLSX.utils.book_new();
+    const hoja = (rows, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Nota: 'Sin datos en el periodo' }]); if (anchos) ws['!cols'] = anchos.map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(libro, ws, nombre); };
+    hoja(resumen, 'Resumen', [8, 30, 14, 10, 8, 12, 12, 10, 12, 12, 14, 12, 14, 10, 12, 14]);
+    hoja(diario, 'Día a día', [8, 30, 14, 11, 10, 14, 11, 8, 10, 9, 8, 26, 10, 10, 10, 10, 10, 16, 40]);
+    hoja(semanas, 'Semanas', [30, 14, 11, 11, 10, 12, 12, 14, 8, 10]);
+    hoja(faltas, 'Faltas', [30, 14, 22, 10, 50]);
+    hoja(marcas, 'Marcaciones', [8, 30, 18, 10, 14]);
+    const nombre = `Asistencia_${(empresaActual()?.nombre || 'empresa').replace(/[^\w]+/g, '_').slice(0, 30)}_${r.inicio}_${r.fin}.xlsx`;
     try { XLSX.writeFile(libro, nombre); aviso('Archivo generado: ' + nombre); }
     catch (e) { aviso('Este navegador bloqueó la descarga.'); }
   });
@@ -1235,6 +1523,7 @@
     { nombre: 'exonerada_aportes', etiqueta: 'Exonerada de salud empleador, SENA e ICBF (art. 114-1 E.T.)', tipo: 'check', defecto: true, ancho: true },
     { tipo: 'texto', html: '<h4 class="ancho titulo-form">Cómo paga a su gente</h4>' },
     { nombre: 'periodicidad', etiqueta: 'Periodicidad de pago', tipo: 'select', opciones: [['quincenal', 'Quincenal'], ['mensual', 'Mensual']] },
+    { nombre: 'dia_corte', etiqueta: 'Día en que cierra el 1er corte', tipo: 'number', min: 1, max: 27, ayuda: 'Vacío = 1–15 y 16–fin de mes', nota: 'Ej. 13: cortes del 29 al 13 y del 14 al 28' },
     { nombre: 'forma_pago', etiqueta: 'Forma de pago habitual', tipo: 'select', opciones: [['mensual', 'Salario mensual fijo'], ['dia', 'Por día trabajado (jornal)'], ['hora', 'Por hora trabajada']] },
     { nombre: 'medio_pago', etiqueta: 'Medio de pago habitual', tipo: 'select', opciones: [['transferencia', 'Transferencia bancaria'], ['billetera', 'Nequi / Daviplata'], ['efectivo', 'Efectivo'], ['cheque', 'Cheque']] },
     { tipo: 'texto', html: '<p class="ancho nota">Cada empleado puede tener otra forma o medio de pago en su ficha.</p>' },

@@ -45,10 +45,6 @@
   }
   Write-Host "  Python: $py"
 
-  Paso 'Instalando el componente para hablar con el reloj (pyzk)'
-  & $py -m pip install --upgrade --disable-pip-version-check --quiet pyzk
-  if ($LASTEXITCODE -ne 0) { Falla 'No se pudo instalar pyzk. Revisa la conexion a internet y repite el comando.' }
-
   Paso 'Datos del reloj'
   $cfgRuta = Join-Path $dir 'config.ini'
   # Si ya estaba instalado, se ofrecen los datos actuales (Enter para dejarlos)
@@ -56,9 +52,25 @@
   if (Test-Path $cfgRuta) { Get-Content $cfgRuta | ForEach-Object { if ($_ -match '^\s*(\w+)\s*=\s*(.+?)\s*$') { $previo[$matches[1]] = $matches[2] } } }
   function Previo($k, $d) { if ($previo.ContainsKey($k)) { $previo[$k] } else { $d } }
   function Pregunta($texto, $defecto) { $r = Read-Host "  $texto [$defecto]"; if ([string]::IsNullOrWhiteSpace($r)) { $defecto } else { $r.Trim() } }
-  $ip     = Pregunta 'IP del reloj' (Previo 'ip' '192.168.10.252')
-  $puerto = Pregunta 'Puerto' (Previo 'puerto' '4370')
-  $clave  = Pregunta 'Contrasena de comunicacion del reloj (0 si no tiene)' (Previo 'clave' '0')
+  $marca  = (Pregunta 'Marca del reloj: hikvision o zkteco' (Previo 'marca' 'hikvision')).ToLower()
+  $ip     = Pregunta 'IP del reloj' (Previo 'ip' '192.168.10.171')
+  $proto = 'http'; $usuario = ''; $claveReloj = ''; $clave = '0'
+  if ($marca -eq 'hikvision') {
+    $puerto  = Pregunta 'Puerto web del reloj' (Previo 'puerto' '80')
+    $proto   = Pregunta 'http o https' (Previo 'protocolo' 'http')
+    $usuario = Pregunta 'Usuario del reloj' (Previo 'usuario' 'admin')
+    $seg = Read-Host '  Contrasena del reloj (la de entrar a su pagina; Enter para dejar la actual)' -AsSecureString
+    $claveReloj = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($seg))
+    if ([string]::IsNullOrEmpty($claveReloj)) { $claveReloj = Previo 'clave_reloj' '' }
+    if ([string]::IsNullOrEmpty($claveReloj)) { Falla 'Falta la contrasena del reloj.' }
+  } else {
+    $marca  = 'zkteco'
+    $puerto = Pregunta 'Puerto' (Previo 'puerto' '4370')
+    $clave  = Pregunta 'Contrasena de comunicacion del reloj (0 si no tiene)' (Previo 'clave' '0')
+    Paso 'Instalando el componente para hablar con el reloj ZKTeco (pyzk)'
+    & $py -m pip install --upgrade --disable-pip-version-check --quiet pyzk
+    if ($LASTEXITCODE -ne 0) { Falla 'No se pudo instalar pyzk. Revisa la conexion a internet y repite el comando.' }
+  }
   $llaveAnterior = Previo 'llave' ''
   do {
     $texto = if ($llaveAnterior) { '  Pega la llave del reloj (Enter para dejar la que ya tiene)' } else { '  Pega la llave del reloj (Jornal > Ajustes > Empresas > Relojes)' }
@@ -68,7 +80,7 @@
     if (-not $ok) { Write-Host '  Esa llave no se ve bien: empieza por jrn_ y tiene 52 caracteres.' -ForegroundColor Yellow }
   } until ($ok)
   $desde = Pregunta 'Subir marcaciones desde (AAAA-MM-DD)' (Previo 'desde' ((Get-Date -Day 1).ToString('yyyy-MM-dd')))
-  $ini = "[reloj]`r`nip = $ip`r`npuerto = $puerto`r`nclave = $clave`r`nudp = no`r`n`r`n[jornal]`r`nllave = $llave`r`nurl = https://klsomxbzefbqugotglmh.supabase.co/functions/v1/recibir-marcaciones`r`ndesde = $desde`r`n"
+  $ini = "[reloj]`r`nmarca = $marca`r`nip = $ip`r`npuerto = $puerto`r`nclave = $clave`r`nudp = no`r`nprotocolo = $proto`r`nusuario = $usuario`r`nclave_reloj = $claveReloj`r`nzona = -05:00`r`n`r`n[jornal]`r`nllave = $llave`r`nurl = https://klsomxbzefbqugotglmh.supabase.co/functions/v1/recibir-marcaciones`r`ndesde = $desde`r`n"
   [IO.File]::WriteAllText($cfgRuta, $ini, (New-Object Text.UTF8Encoding($false)))
 
   Paso 'Probando el reloj y Jornal'
