@@ -369,7 +369,7 @@
     const integral = empleado.tipo_salario === 'integral';
     const diasSemana = +empleado.dias_laborales_semana || 6;
 
-    const horas = {}, valores = {};
+    const horas = {}, valores = {}, df = { dom: 0, fes: 0 };
     Object.keys(CONCEPTOS).forEach((c) => { horas[c] = 0; valores[c] = 0; });
 
     for (const t of turnos) {
@@ -395,6 +395,8 @@
         else c = nocturno ? (domFest ? 'RNDF' : 'RN') : (domFest ? 'RDF' : 'ORD');
         dia.minutos[c] = (dia.minutos[c] || 0) + 1;
         horas[c] += 1 / 60;
+        // Dominical y festivo por separado (el festivo manda si cae en domingo)
+        if (domFest) { const k = nombreFestivo(isoMin) ? 'fes' : 'dom'; dia.minDF = dia.minDF || { dom: 0, fes: 0 }; dia.minDF[k] += 1; df[k] += 1; }
         if (!integral) {
           // el valor de la hora depende de la jornada vigente ese día (44 h → 220 h/mes, 42 h → 210 h/mes)
           const v = (valorHora(empleado, forma, pm) / 60) * factorConcepto(c, pm, reglas.extrasEnTiempo, reglas.recargoUnico);
@@ -407,9 +409,11 @@
     for (const d of dias) {
       d.horas = Object.fromEntries(Object.entries(d.minutos).map(([c, m]) => [c, Math.round((m / 60) * 100) / 100]));
       d.valor = redondear(d.valor);
+      d.dominicales = d.minDF ? Math.round((d.minDF.dom / 60) * 100) / 100 : 0;
+      d.festivas = d.minDF ? Math.round((d.minDF.fes / 60) * 100) / 100 : 0;
     }
     Object.keys(valores).forEach((c) => { valores[c] = redondear(valores[c]); horas[c] = Math.round(horas[c] * 100) / 100; });
-    return { dias, horas, valores };
+    return { dias, horas, valores, dominicales: Math.round((df.dom / 60) * 100) / 100, festivas: Math.round((df.fes / 60) * 100) / 100 };
   }
 
   // ------------------------------------------------------------------
@@ -557,6 +561,7 @@
       dias: diasContrato,
       horas: horas.horas,
       valores: horas.valores,
+      horasDominicales: horas.dominicales, horasFestivas: horas.festivas,
       detalleDias: horas.dias,
       inconsistencias,
       devengos, totalDevengado,
@@ -612,6 +617,8 @@
         dia.horas = sumaC(d.horas, Object.keys(CONCEPTOS));
         dia.nocturnas = sumaC(d.horas, ['RN', 'RNDF', 'HEN', 'HENDF']);
         dia.domFest = sumaC(d.horas, ['RDF', 'RNDF', 'HEDDF', 'HENDF']);
+        dia.dominicales = d.dominicales || 0; dia.festivas = d.festivas || 0;
+        dia.nocturnasJornada = sumaC(d.horas, ['RN', 'RNDF']); dia.nocturnasExtra = sumaC(d.horas, ['HEN', 'HENDF']);
         dia.extra = sumaC(d.horas, EXTRAS_C);
         dia.valor = d.valor;
         dia.estado = 'trabajo';
@@ -672,6 +679,7 @@
       dias, semanas,
       totales: {
         horas: tot('horas'), nocturnas: tot('nocturnas'), domFest: tot('domFest'), extra: tot('extra'),
+        dominicales: tot('dominicales'), festivas: tot('festivas'), nocturnasJornada: tot('nocturnasJornada'), nocturnasExtra: tot('nocturnasExtra'),
         esperado: Math.round(semanas.reduce((t, w) => t + w.esperado, 0) * 100) / 100,
         diferencia: Math.round(semanas.reduce((t, w) => t + w.diferencia, 0) * 100) / 100,
         trabajados: dias.filter((d) => d.estado === 'trabajo' || d.estado === 'incompleto').length,

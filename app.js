@@ -659,12 +659,16 @@
     const filas = L.empleados.map((e, i) => {
       const extra = e.horas.HED + e.horas.HEN + e.horas.HEDDF + e.horas.HENDF;
       const recargo = e.horas.RN + e.horas.RDF + e.horas.RNDF;
+      const noct = e.horas.RN + e.horas.RNDF + e.horas.HEN + e.horas.HENDF;
       const vRec = e.valores.RN + e.valores.RDF + e.valores.RNDF;
       const vExt = e.valores.HED + e.valores.HEN + e.valores.HEDDF + e.valores.HENDF;
       return `<tr class="clic ${estado.seleccionado === i ? 'sel' : ''}" data-i="${i}">
         <td>${esc(e.nombre)}<span class="sub">${esc(e.cargo)}</span></td>
         <td class="num">${e.dias}</td>
         <td class="num">${h2(e.horas.ORD + recargo + extra)}</td>
+        <td class="num">${h2(noct)}</td>
+        <td class="num">${h2(e.horasDominicales || 0)}</td>
+        <td class="num">${h2(e.horasFestivas || 0)}</td>
         <td class="num">${h2(recargo)}<span class="sub">${$f(vRec)}</span></td>
         <td class="num">${h2(extra)}<span class="sub">${$f(vExt)}</span></td>
         <td class="num">${$f(e.totalDevengado)}</td>
@@ -674,7 +678,7 @@
       </tr>`;
     }).join('');
     const t = $('#tabla-liq'); t.hidden = false;
-    t.innerHTML = `<thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Recargos</th><th class="num">Extras</th><th class="num">Devengado</th><th class="num">Deducciones</th><th class="num">Neto</th><th>Asistencia</th></tr></thead>
+    t.innerHTML = `<thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Nocturnas</th><th class="num">Dominicales</th><th class="num">Festivas</th><th class="num">Recargos en jornada</th><th class="num">Extras${empresaActual()?.extras_en_tiempo ? ' (solo recargo)' : ''}</th><th class="num">Devengado</th><th class="num">Deducciones</th><th class="num">Neto</th><th>Asistencia</th></tr></thead>
       <tbody>${filas || '<tr><td colspan="9" class="tenue">No hay empleados activos en este periodo.</td></tr>'}</tbody>
       <tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td class="num">${$f(L.totales.devengado)}</td><td class="num">${$f(L.totales.deducciones)}</td><td class="num">${$f(L.totales.neto)}</td><td></td></tr></tfoot>`;
     t.querySelectorAll('tbody tr.clic').forEach((tr) => tr.addEventListener('click', () => { estado.seleccionado = +tr.dataset.i; pintarLiquidacion(); pintarDetalle(); }));
@@ -756,7 +760,10 @@
     try { await cargarXLSX(); } catch (e) { aviso(e.message); return; }
     const resumen = L.empleados.map((e) => ({
       Documento: e.documento, Empleado: e.nombre, Cargo: e.cargo, Salario: e.salario, Días: e.dias,
-      'H. ordinarias': e.horas.ORD, 'H. recargo nocturno': e.horas.RN, 'H. dominical/festivo': e.horas.RDF, 'H. nocturna dom/fest': e.horas.RNDF,
+      'H. ordinarias': e.horas.ORD,
+      'H. NOCTURNAS TOTAL': Math.round((e.horas.RN + e.horas.RNDF + e.horas.HEN + e.horas.HENDF) * 100) / 100,
+      'H. DOMINICALES': e.horasDominicales || 0, 'H. FESTIVAS': e.horasFestivas || 0,
+      'H. nocturnas dentro de la jornada': e.horas.RN, 'H. dominical/festivo diurna': e.horas.RDF, 'H. nocturna dom/fest': e.horas.RNDF,
       'H. extra diurna': e.horas.HED, 'H. extra nocturna': e.horas.HEN, 'H. extra diurna dom/fest': e.horas.HEDDF, 'H. extra nocturna dom/fest': e.horas.HENDF,
       'Valor recargos y extras': Object.values(e.valores).reduce((s, v) => s + v, 0),
       Devengado: e.totalDevengado, Deducciones: e.totalDeducciones, Neto: e.neto, IBC: e.ibc,
@@ -1112,7 +1119,7 @@
     const deben = base.filter((p) => p.totales.diferencia <= -0.25), debemos = base.filter((p) => p.totales.diferencia >= 0.25);
     $('#rep-resumen').innerHTML = [
       ['Personas', base.length, `${suma('trabajados')} días trabajados`],
-      ['Horas trabajadas', hh(suma('horas')), `${hh(suma('nocturnas'))} nocturnas · ${hh(suma('domFest'))} dom/fest`],
+      ['Horas trabajadas', hh(suma('horas')), `${hh(suma('nocturnas'))} nocturnas · ${hh(suma('dominicales'))} dominicales · ${hh(suma('festivas'))} festivas`],
       ['Faltas', suma('faltas') + suma('posiblesFaltas'), suma('faltas') ? `${suma('faltas')} con turno programado` : 'días sin marcar de más'],
       ['Les falta marcar', suma('incompletas'), 'entradas o salidas sin pareja'],
       ['Nos deben', hh(-deben.reduce((t, p) => t + p.totales.diferencia, 0)), `${deben.length} personas`],
@@ -1144,7 +1151,8 @@
           <div class="rp-cifra"><b>${t.trabajados}</b><small>días</small></div>
           <div class="rp-cifra"><b>${hh(t.horas)}</b><small>de ${hh(t.esperado)}</small></div>
           <div class="rp-cifra"><b>${hh(t.nocturnas)}</b><small>nocturnas</small></div>
-          <div class="rp-cifra"><b>${hh(t.domFest)}</b><small>dom/fest</small></div>
+          <div class="rp-cifra"><b>${hh(t.dominicales)}</b><small>dominicales</small></div>
+          <div class="rp-cifra"><b>${hh(t.festivas)}</b><small>festivas</small></div>
           <div class="rp-chips">${chips}</div>
         </summary>
         <div class="rp-cuerpo"></div>
@@ -1161,13 +1169,13 @@
 
   function detallePersonaReporte(p) {
     const semanaDe = (f) => p.semanas.find((w) => w.desde <= f && f <= w.hasta);
-    let html = '<div class="tabla-envoltura"><table class="tabla tabla-rep"><thead><tr><th>Día</th><th>Estado</th><th>Marcaciones</th><th>Almuerzo</th><th>Horas</th><th>Nocturnas</th><th>Dom/fest</th><th>Extra</th><th>Programado</th><th>Observaciones</th><th></th></tr></thead><tbody>';
+    let html = '<div class="tabla-envoltura"><table class="tabla tabla-rep"><thead><tr><th>Día</th><th>Estado</th><th>Marcaciones</th><th>Almuerzo</th><th>Horas</th><th>Nocturnas</th><th>Dominicales</th><th>Festivas</th><th>Extra</th><th>Programado</th><th>Observaciones</th><th></th></tr></thead><tbody>';
     let semanaActual = null;
     p.dias.forEach((d) => {
       const w = semanaDe(d.fecha);
       if (w && w !== semanaActual) {
         semanaActual = w;
-        html += `<tr class="fila-semana"><td colspan="11"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}${w.sinDescanso ? ' <span class="chip chip-critico">Sin día de descanso</span>' : ''}</td></tr>`;
+        html += `<tr class="fila-semana"><td colspan="12"><b>Semana ${fechaLarga(w.desde)} → ${fechaLarga(w.hasta)}</b> · ${w.trabajados} días · ${hh(w.horas)} de ${hh(w.esperado)} <span class="chip ${bancoClase(w.diferencia)}">${bancoTxt(w.diferencia)}</span>${w.posiblesFaltas ? ` <span class="chip chip-critico">${w.posiblesFaltas} posible${w.posiblesFaltas > 1 ? 's' : ''} falta${w.posiblesFaltas > 1 ? 's' : ''}</span>` : ''}${w.sinDescanso ? ' <span class="chip chip-critico">Sin día de descanso</span>' : ''}</td></tr>`;
       }
       if (d.estado === 'fuera' || d.estado === 'futuro') return;
       const [txt, cls] = ESTADO_DIA[d.estado] || ['', ''];
@@ -1179,7 +1187,8 @@
         <td>${d.almuerzo ? `${d.almuerzo} min` : ''}</td>
         <td class="num">${d.horas ? hh(d.horas) : ''}</td>
         <td class="num">${d.nocturnas ? hh(d.nocturnas) : ''}</td>
-        <td class="num">${d.domFest ? hh(d.domFest) : ''}</td>
+        <td class="num">${d.dominicales ? hh(d.dominicales) : ''}</td>
+        <td class="num">${d.festivas ? hh(d.festivas) : ''}</td>
         <td class="num">${d.extra ? hh(d.extra) : ''}</td>
         <td>${esc(d.programado || '')}</td>
         <td>${esc(d.obs.join(' · '))}</td>
@@ -1206,7 +1215,8 @@
       'Marcaciones incompletas': p.totales.incompletas, 'Llegadas tarde': p.totales.tardes,
       'Horas trabajadas': h2(p.totales.horas), 'Horas de la jornada': h2(p.totales.esperado),
       'Diferencia (+ le debemos / − nos debe)': h2(p.totales.diferencia),
-      'Horas nocturnas': h2(p.totales.nocturnas), 'Horas dominicales/festivas': h2(p.totales.domFest), 'Horas extra': h2(p.totales.extra),
+      'Horas nocturnas (todas)': h2(p.totales.nocturnas), 'Nocturnas dentro de la jornada': h2(p.totales.nocturnasJornada), 'Nocturnas en horas extra': h2(p.totales.nocturnasExtra),
+      'Horas dominicales': h2(p.totales.dominicales), 'Horas festivas': h2(p.totales.festivas), 'Horas extra': h2(p.totales.extra),
       'Almuerzo promedio (min)': p.totales.almuerzoProm, 'Valor recargos': Math.round(p.totales.valorRecargos),
     }));
     const diario = filas.flatMap((p) => p.dias.filter((d) => d.estado !== 'fuera' && d.estado !== 'futuro').map((d) => ({
@@ -1214,7 +1224,7 @@
       Festivo: d.festivo || (d.dominical ? 'Domingo' : ''), Estado: (ESTADO_DIA[d.estado] || [''])[0],
       Entrada: d.entrada || '', 'Salida a almorzar': d.turnos && d.turnos.length > 1 ? d.turnos[0].s : '', 'Regreso': d.turnos && d.turnos.length > 1 ? d.turnos[1].e : '',
       Salida: d.salida || '', 'Turnos': (d.turnos || []).map((x) => `${x.e}-${x.s}`).join(' / '), 'Almuerzo (min)': d.almuerzo || 0,
-      'Horas trabajadas': h2(d.horas), 'Horas nocturnas': h2(d.nocturnas), 'Horas dom/fest': h2(d.domFest), 'Horas extra': h2(d.extra),
+      'Horas trabajadas': h2(d.horas), 'Horas nocturnas': h2(d.nocturnas), 'Horas dominicales': h2(d.dominicales), 'Horas festivas': h2(d.festivas), 'Horas extra': h2(d.extra),
       Programado: d.programado || '', Observaciones: d.obs.join(' · '),
     })));
     const semanas = filas.flatMap((p) => p.semanas.filter((w) => w.diasCuentan).map((w) => ({
