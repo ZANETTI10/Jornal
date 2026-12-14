@@ -684,3 +684,10 @@ alter table public.empleados add column if not exists celular text;             
 alter table public.empleados add column if not exists correo text;
 alter table public.empleados add column if not exists fecha_nacimiento date;
 alter table public.empresas add column if not exists banco_horas_desde date;     -- desde cuándo se suma el banco de horas
+
+-- =====================================================================
+-- 23. % propios de domingo y festivo por empresa (dic 2026)
+--     Se pagan ADEMÁS del salario. Vacío = recargo único o el de ley.
+-- =====================================================================
+alter table public.empresas add column if not exists recargo_dominical_emp numeric(6,4) check (recargo_dominical_emp >= 0 and recargo_dominical_emp <= 4);
+alter table public.empresas add column if not exists recargo_festivo_emp numeric(6,4) check (recargo_festivo_emp >= 0 and recargo_festivo_emp <= 4);

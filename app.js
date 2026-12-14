@@ -1829,6 +1829,8 @@
     { tipo: 'texto', html: '<p class="ancho nota">Cada empleado puede tener otra forma o medio de pago en su ficha.</p>' },
     { tipo: 'texto', html: '<h4 class="ancho titulo-form">Horas extra y recargos</h4>' },
     { nombre: 'extras_en_tiempo', etiqueta: 'Las horas extra se compensan con tiempo: no se pagan en dinero; solo se pagan sus recargos', tipo: 'check', defecto: false, ancho: true },
+    { nombre: 'recargo_dominical_pct', etiqueta: '% del domingo trabajado (vacío = igual que los demás)', tipo: 'number', paso: '0.01', min: 0, max: 400, ayuda: 'Ej. 90', nota: 'Se paga además del salario' },
+    { nombre: 'recargo_festivo_pct', etiqueta: '% del festivo trabajado (vacío = igual que los demás)', tipo: 'number', paso: '0.01', min: 0, max: 400, ayuda: 'Ej. 190', nota: 'Se paga además del salario' },
     { nombre: 'recargo_unico_pct', etiqueta: 'Mismo % para todos los recargos (vacío = los de ley)', tipo: 'number', paso: '0.01', min: 0, max: 200, ayuda: 'Ej. 35', nota: 'Nocturno, dominical, festivo y sus combinaciones se pagan con este %' },
     { tipo: 'texto', html: '<h4 class="ancho titulo-form">Jornada y asistencia</h4>' },
     { nombre: 'jornada_semanal', etiqueta: 'Jornada semanal pactada (horas)', tipo: 'number', paso: '0.5', min: 1, max: 48, ayuda: 'Vacío = la legal', nota: 'Si es menor que la legal, las extras cuentan desde aquí' },
@@ -1848,7 +1850,7 @@
     t.innerHTML = `<thead><tr><th>Empresa</th><th>Enlace para la empresa</th><th>Pago</th><th>Aportes</th><th></th></tr></thead><tbody>${
       estado.empresas.map((e) => `<tr data-id="${e.id}"><td>${esc(e.nombre)}<span class="sub">${esc([e.nit, e.ciudad].filter(Boolean).join(' · '))}</span></td>
         <td>${e.slug ? `<span class="mono enlace">${esc(enlaceEmpresa(e))}</span> <button class="btn btn-fantasma btn-mini" data-copiar="${esc(enlaceEmpresa(e))}" type="button">Copiar</button>` : '<span class="tenue">Sin enlace: edita la empresa y ponle un nombre de enlace</span>'}</td>
-        <td>${esc(e.periodicidad)}<span class="sub">${esc(FORMAS_TXT[e.forma_pago] || FORMAS_TXT.mensual)}${e.recargo_unico != null ? ` · recargos ${Math.round(e.recargo_unico * 100)} %` : ''}${e.extras_en_tiempo ? ' · extras en tiempo' : ''}</span></td><td>${e.exonerada_aportes ? 'Exonerada 114-1' : 'Paga todos'}</td>
+        <td>${esc(e.periodicidad)}<span class="sub">${esc(FORMAS_TXT[e.forma_pago] || FORMAS_TXT.mensual)}${e.recargo_unico != null ? ` · recargos ${Math.round(e.recargo_unico * 100)} %` : ''}${e.recargo_dominical_emp != null ? ` · domingo ${Math.round(e.recargo_dominical_emp * 100)} %` : ''}${e.recargo_festivo_emp != null ? ` · festivo ${Math.round(e.recargo_festivo_emp * 100)} %` : ''}${e.extras_en_tiempo ? ' · extras en tiempo' : ''}</span></td><td>${e.exonerada_aportes ? 'Exonerada 114-1' : 'Paga todos'}</td>
         <td class="acciones-fila"><button class="btn btn-mini" data-relojes="${e.id}" type="button">Relojes</button><button class="btn btn-mini" data-accesos="${e.id}" type="button">Accesos</button><button class="btn btn-mini" data-editar="${e.id}" type="button">Parámetros</button></td></tr>`).join('')
       || '<tr><td colspan="5" class="tenue">Agrega tu primera empresa cliente.</td></tr>'}</tbody>`;
     t.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => editarEmpresa(estado.empresas.find((e) => e.id === b.dataset.editar))));
@@ -1862,10 +1864,14 @@
   function editarEmpresa(emp) {
     abrirDialogo({
       titulo: emp ? 'Editar empresa y sus parámetros' : 'Nueva empresa', campos: CAMPOS_EMPRESA,
-      valores: emp ? { ...emp, recargo_unico_pct: emp.recargo_unico == null ? '' : Math.round(emp.recargo_unico * 10000) / 100, areas_txt: (emp.areas || []).join(', '), cargos_txt: (emp.cargos || []).join(', ') } : { areas_txt: AREAS_BASE.join(', ') },
+      valores: emp ? { ...emp, recargo_unico_pct: emp.recargo_unico == null ? '' : Math.round(emp.recargo_unico * 10000) / 100,
+        recargo_dominical_pct: emp.recargo_dominical_emp == null ? '' : Math.round(emp.recargo_dominical_emp * 10000) / 100,
+        recargo_festivo_pct: emp.recargo_festivo_emp == null ? '' : Math.round(emp.recargo_festivo_emp * 10000) / 100, areas_txt: (emp.areas || []).join(', '), cargos_txt: (emp.cargos || []).join(', ') } : { areas_txt: AREAS_BASE.join(', ') },
       alGuardar: async (d) => {
         d.slug = hacerSlug(d.slug || d.nombre) || null;
         d.recargo_unico = d.recargo_unico_pct === null ? null : d.recargo_unico_pct / 100; delete d.recargo_unico_pct;
+        d.recargo_dominical_emp = d.recargo_dominical_pct == null ? null : d.recargo_dominical_pct / 100; delete d.recargo_dominical_pct;
+        d.recargo_festivo_emp = d.recargo_festivo_pct == null ? null : d.recargo_festivo_pct / 100; delete d.recargo_festivo_pct;
         d.areas = aLista(d.areas_txt); d.cargos = aLista(d.cargos_txt); delete d.areas_txt; delete d.cargos_txt;
         ['tolerancia_min', 'almuerzo_min'].forEach((k) => { if (d[k] === null) d[k] = 0; });
         if (d.almuerzo_desde_h === null) d.almuerzo_desde_h = 6;

@@ -304,10 +304,13 @@
   // solo se pagan los recargos (nocturno y dominical/festivo), no la hora ni el 25 %/75 %.
   // recargoUnico: política de la empresa que paga TODOS los recargos (nocturno, dominical,
   // festivo y sus combinaciones) con un mismo porcentaje, p. ej. 35 %.
-  function factorConcepto(c, p, extrasEnTiempo, recargoUnico = null) {
+  // rdPropio: % de la empresa para el domingo o el festivo de esa hora (si lo definió);
+  // entonces la hora nocturna en domingo/festivo suma nocturno + ese %.
+  function factorConcepto(c, p, extrasEnTiempo, recargoUnico = null, rdPropio = null) {
     const u = recargoUnico != null;
-    const rn = u ? recargoUnico : p.recargo_nocturno, rd = u ? recargoUnico : p.recargo_dominical;
-    const rnd = u ? recargoUnico : p.recargo_nocturno + p.recargo_dominical;
+    const rn = u ? recargoUnico : p.recargo_nocturno;
+    const rd = rdPropio != null ? rdPropio : u ? recargoUnico : p.recargo_dominical;
+    const rnd = rdPropio != null ? rn + rdPropio : u ? recargoUnico : p.recargo_nocturno + p.recargo_dominical;
     if (extrasEnTiempo) {
       switch (c) {
         case 'HED': return 0;
@@ -345,6 +348,9 @@
       jornada: +e.jornada_semanal || null,
       recargoUnico: e.recargo_unico === null || e.recargo_unico === undefined || e.recargo_unico === '' ? null : +e.recargo_unico,
       extrasEnTiempo: !!e.extras_en_tiempo,
+      // % propios de la empresa para domingo y festivo (pagados ADEMÁS del salario); vacío = recargo único o el de ley
+      recargoDominical: e.recargo_dominical_emp === null || e.recargo_dominical_emp === undefined || e.recargo_dominical_emp === '' ? null : +e.recargo_dominical_emp,
+      recargoFestivo: e.recargo_festivo_emp === null || e.recargo_festivo_emp === undefined || e.recargo_festivo_emp === '' ? null : +e.recargo_festivo_emp,
       formaPago: e.forma_pago || 'mensual',
       almuerzoMin: +e.almuerzo_min || 0,
       almuerzoDesde: (+e.almuerzo_desde_h || 6) * 60,
@@ -399,7 +405,8 @@
         if (domFest) { const k = nombreFestivo(isoMin) ? 'fes' : 'dom'; dia.minDF = dia.minDF || { dom: 0, fes: 0 }; dia.minDF[k] += 1; df[k] += 1; }
         if (!integral) {
           // el valor de la hora depende de la jornada vigente ese día (44 h → 220 h/mes, 42 h → 210 h/mes)
-          const v = (valorHora(empleado, forma, pm) / 60) * factorConcepto(c, pm, reglas.extrasEnTiempo, reglas.recargoUnico);
+          const rdPropio = domFest ? (nombreFestivo(isoMin) ? reglas.recargoFestivo : reglas.recargoDominical) : null;
+          const v = (valorHora(empleado, forma, pm) / 60) * factorConcepto(c, pm, reglas.extrasEnTiempo, reglas.recargoUnico, rdPropio);
           dia.valor += v;
           valores[c] += v;
         }
