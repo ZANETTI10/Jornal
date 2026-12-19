@@ -18,6 +18,22 @@
   const SLUG = (new URLSearchParams(location.search).get('empresa') || '').trim().toLowerCase();
   const esStaff = () => estado.perfil && (estado.perfil.rol === 'admin' || estado.perfil.rol === 'tecnico');
   const esAdmin = () => estado.perfil && estado.perfil.rol === 'admin';
+  // Permisos del usuario en la empresa que está viendo (Soporte TI: todo)
+  const permisoEmp = () => esStaff() ? { acceso: 'completo', edita_horarios: true, areas: null } : ((estado.permisos || []).find((p) => p.empresa_id === estado.empresaId) || { acceso: 'completo', edita_horarios: false, areas: null });
+  const esLider = () => permisoEmp().acceso === 'lider';
+  const areasPermitidas = () => { const a = permisoEmp().areas; return a && a.length ? a : null; };
+  const puedeEditarHorario = (area) => { const p = permisoEmp(); return !!p.edita_horarios && (!areasPermitidas() || areasPermitidas().includes(area || 'Sin área')); };
+  const editaAlgunHorario = () => !!permisoEmp().edita_horarios;
+  // Un líder solo ve Horarios; quien tiene acceso completo ve todo lo de su empresa
+  function aplicarPermisos() {
+    const lider = esLider();
+    $$('.pestanas [data-vista]').forEach((b) => { if (['empresas', 'parametros', 'usuarios', 'admin'].includes(b.dataset.vista)) return; b.hidden = lider && b.dataset.vista !== 'horarios'; });
+    $$('.pestanas [data-vista="admin"]').forEach((b) => { b.hidden = !esStaff(); });
+    $$('.ir-marcar').forEach((a) => { a.hidden = lider; });
+    $$('#hor-modos [data-modo="comparar"], #hor-modos [data-modo="areas"]').forEach((b) => { b.hidden = lider; });
+    $$('#hor-modos .eyebrow, #hor-modos span').forEach((x) => { if (/laborado/i.test(x.textContent)) x.hidden = lider; });
+    if (lider && !['planilla', 'programar'].includes(horModo)) horModo = 'planilla';
+  }
   const enlaceEmpresa = (e) => `${location.origin}${location.pathname}?empresa=${encodeURIComponent(e.slug)}`;
   const hacerSlug = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\(.*?\)/g, '').replace(/s\.?a\.?s\.?|ltda\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -97,6 +113,7 @@
     $$('[data-vista="usuarios"]').forEach((b) => { b.hidden = !esAdmin(); });
     $$('[data-vista="admin"]').forEach((b) => { b.hidden = !esStaff(); });
     estado.parametros = await db.listar('parametros_legales', { order: 'vigente_desde' });
+    estado.permisos = esStaff() ? [] : ((await db.rpc('mis_permisos', {}).catch(() => null)) || []);
     await cargarEmpresas();
     // Si vino desde la pantalla de marcación, vuelve allá con la empresa del usuario
     if (new URLSearchParams(location.search).get('volver') === 'marcar') {
@@ -109,7 +126,8 @@
         : '<h2>Tu usuario todavía no tiene una empresa asignada</h2><p>Pídele a Soporte TI que te dé acceso a tu empresa.</p>';
     }
     prepararPeriodo();
-    mostrarVista('tablero');
+    aplicarPermisos();
+    mostrarVista(esLider() ? 'horarios' : 'tablero');
   }
 
   $('#form-login').addEventListener('submit', async (ev) => {
@@ -182,7 +200,10 @@
     await cargarEmpleados();
   }
   async function cargarEmpleados() {
-    estado.empleados = estado.empresaId ? await db.listar('empleados', { eq: { empresa_id: estado.empresaId }, order: 'nombres' }) : [];
+    // El líder no ve la tabla de empleados (salarios, documentos): solo nombre, área y cargo de sus áreas
+    estado.empleados = !estado.empresaId ? [] : esLider()
+      ? ((await db.rpc('personas_horario', { p_empresa: estado.empresaId })) || [])
+      : await db.listar('empleados', { eq: { empresa_id: estado.empresaId }, order: 'nombres' });
     const opciones = estado.empleados.filter((e) => e.activo !== false).map((e) => `<option value="${e.id}">${esc(nombreEmpleado(e))}</option>`).join('');
     $('#man-empleado').innerHTML = opciones;
     $('#asis-empleado').innerHTML = '<option value="">Todos</option>' + opciones;
@@ -192,7 +213,8 @@
   $('#sel-empresa').addEventListener('change', async (ev) => {
     estado.empresaId = ev.target.value; limpiarLiquidacion();
     prepararPeriodo();
-    await cargarEmpleados(); refrescarVistaActual();
+    await cargarEmpleados(); aplicarPermisos();
+    if (esLider() && vistaActual !== 'horarios') mostrarVista('horarios'); else refrescarVistaActual();
   });
 
   // ------------------------------------------------------------------
@@ -1648,18 +1670,21 @@
     const dias = [...Array(7)].map((_, i) => C.isoDia(C.sumarDias(C.aFecha(ini), i)));
     $('#hor-rango').textContent = `${fechaLarga(dias[0])} → ${fechaLarga(dias[6])}`;
     $$('#hor-modos button').forEach((b) => b.classList.toggle('activa', b.dataset.modo === horModo));
-    $('#hor-copiar').hidden = !['programar', 'planilla'].includes(horModo);
+    if (esLider() && !['planilla', 'programar'].includes(horModo)) horModo = 'planilla';
+    $$('#hor-modos button').forEach((b) => b.classList.toggle('activa', b.dataset.modo === horModo));
+    $('#hor-copiar').hidden = !['programar', 'planilla'].includes(horModo) || !editaAlgunHorario();
+    $('#hor-importar').hidden = !editaAlgunHorario();
     $('#hor-enviar').hidden = !['programar', 'planilla'].includes(horModo);
     const cont = $('#horarios');
     if (!estado.empresaId) { cont.innerHTML = '<div class="vacio"><h2>Elige una empresa</h2></div>'; return; }
     const hs = await intentar(() => db.listar('horarios', { eq: { empresa_id: estado.empresaId }, gte: { fecha: dias[0] }, lte: { fecha: dias[6] } }));
     if (!hs) return;
     const mapa = new Map(hs.map((h) => [h.empleado_id + '|' + h.fecha, h]));
-    const areas = areasEmpresa();
+    const areas = areasPermitidas() || areasEmpresa();
     const selArea = $('#hor-area'); const areaSel = selArea.value;
-    selArea.innerHTML = `<option value="">Todas las áreas</option>${areas.map((a) => `<option ${a === areaSel ? 'selected' : ''}>${esc(a)}</option>`).join('')}<option value="Sin área" ${areaSel === 'Sin área' ? 'selected' : ''}>Sin área</option>`;
+    selArea.innerHTML = `<option value="">${areasPermitidas() ? 'Mis áreas' : 'Todas las áreas'}</option>${areas.map((a) => `<option ${a === areaSel ? 'selected' : ''}>${esc(a)}</option>`).join('')}${areasPermitidas() ? '' : `<option value="Sin área" ${areaSel === 'Sin área' ? 'selected' : ''}>Sin área</option>`}`;
     const ordenArea = (a) => { const i = areas.indexOf(a); return i < 0 ? 99 : i; };
-    const emps = estado.empleados.filter((e) => e.activo !== false && (!areaSel || (e.area || 'Sin área') === areaSel))
+    const emps = estado.empleados.filter((e) => e.activo !== false && (!areaSel || (e.area || 'Sin área') === areaSel) && (!areasPermitidas() || areasPermitidas().includes(e.area || 'Sin área')))
       .sort((a, b) => ordenArea(a.area || 'Sin área') - ordenArea(b.area || 'Sin área') || (nombreProvisional(a) - nombreProvisional(b)) || nombreEmpleado(a).localeCompare(nombreEmpleado(b)));
     const filasConGrupo = (lista, fila, cols) => { let g = null; return lista.map((x) => { const e = x.e || x; const a = e.area || 'Sin área'; const head = a !== g ? `<tr class="fila-grupo"><td colspan="${cols}">${esc(a)}</td></tr>` : ''; g = a; return head + fila(x); }).join(''); };
     const cabeza = `<thead><tr><th>Empleado</th>${dias.map((d) => `<th class="${C.esDominicalOFestivo(d) ? 'col-fest' : ''}">${etiquetaDia(d)}${C.nombreFestivo(d) ? ' · festivo' : ''}</th>`).join('')}<th class="num">Semana</th></tr></thead>`;
@@ -1766,6 +1791,7 @@
   }
 
   function editarHorario(e, fecha, h, dias, mapa) {
+    if (!puedeEditarHorario(e && e.area)) { aviso('Tu usuario no tiene permiso para editar horarios de esta área.'); return; }
     const v = h ? { ...h, am_entrada: hm(h.am_entrada), am_salida: hm(h.am_salida), pm_entrada: hm(h.pm_entrada), pm_salida: hm(h.pm_salida) } : { estado: 'trabaja' };
     abrirDialogo({
       titulo: `${nombreEmpleado(e)} · ${fechaLarga(fecha)}`,
@@ -1832,7 +1858,7 @@
       let v = '';
       if (h) v = h.estado !== 'trabaja' ? (campo === 'am_entrada' ? COD_ESTADO[h.estado] || '' : '') : campo === 'funcion' ? (h.funcion || '') : verHora(h[campo]);
       const ancho = campo === 'funcion' ? 'pl-func' : 'pl-hora';
-      return `<input class="pl-in ${ancho}" data-emp="${e.id}" data-fecha="${d}" data-campo="${campo}" value="${esc(v)}" ${campo === 'funcion' ? 'list="pl-funciones"' : 'inputmode="decimal"'} autocomplete="off" aria-label="${esc(nombreEmpleado(e))} ${etiquetaDia(d)} ${campo.replace('_', ' ')}">`;
+      return `<input class="pl-in ${ancho}" data-emp="${e.id}" data-fecha="${d}" data-campo="${campo}" value="${esc(v)}" ${puedeEditarHorario(e.area) ? '' : 'readonly tabindex="-1"'} ${campo === 'funcion' ? 'list="pl-funciones"' : 'inputmode="decimal"'} autocomplete="off" aria-label="${esc(nombreEmpleado(e))} ${etiquetaDia(d)} ${campo.replace('_', ' ')}">`;
     };
     const cabeza = `<thead><tr><th class="pl-persona" rowspan="2">Persona</th><th rowspan="2"></th>${dias.map((d) => `<th colspan="2" class="pl-dia ${C.esDominicalOFestivo(d) ? 'col-fest' : ''}">${etiquetaDia(d)}${C.nombreFestivo(d) ? '<span class="sub">festivo</span>' : ''}</th>`).join('')}<th rowspan="2" class="num">Total</th><th rowspan="2" class="num">vs ${h2(jornada)} h</th></tr>
       <tr>${dias.map(() => '<th class="pl-sub">Entra</th><th class="pl-sub">Sale</th>').join('')}</tr></thead>`;
@@ -1848,7 +1874,9 @@
         ${primera ? `<td class="num pl-total" rowspan="3" data-total="${e.id}"><b>${h2(t)}</b></td><td class="num" rowspan="3" data-dif="${e.id}">${difHtml(t)}</td>` : ''}</tr>`;
       return head + fila('AM', ['am_entrada', 'am_salida'], true) + fila('PM', ['pm_entrada', 'pm_salida']) + fila('FUNC', []);
     }).join('');
-    cont.innerHTML = `<p class="nota">Escribe como en el Excel: <b>9</b>, <b>14.5</b> (2:30 pm), <b>15:30</b> o <b>24</b> (medianoche). En la primera casilla del día escribe <b>OFF</b> (descanso), <b>VAC</b>, <b>INC</b> o <b>LIC</b>. Se guarda solo al pasar a otra casilla. <b>Enter</b> baja a la fila siguiente.</p>
+    const soloVer = emps.length ? !emps.some((e) => puedeEditarHorario(e.area)) : !editaAlgunHorario();
+    cont.innerHTML = soloVer ? `<p class="nota"><span class="chip chip-aviso">Solo lectura</span> Tu usuario no tiene permiso para editar horarios. Pídele al administrador de Jornal que te active «Edita horarios».</p>
+      <div class="tabla-envoltura pl-envoltura"><table class="tabla tabla-planilla">${cabeza}<tbody>${cuerpo}</tbody></table></div>` : `<p class="nota">Escribe como en el Excel: <b>9</b>, <b>14.5</b> (2:30 pm), <b>15:30</b> o <b>24</b> (medianoche). En la primera casilla del día escribe <b>OFF</b> (descanso), <b>VAC</b>, <b>INC</b> o <b>LIC</b>. Se guarda solo al pasar a otra casilla. <b>Enter</b> baja a la fila siguiente.</p>
       <datalist id="pl-funciones">${funciones.map((f) => `<option value="${esc(f)}">`).join('')}</datalist>
       <div class="tabla-envoltura pl-envoltura"><table class="tabla tabla-planilla">${cabeza}<tbody>${cuerpo || `<tr><td colspan="${4 + dias.length * 2}" class="tenue">No hay empleados en esta área.</td></tr>`}</tbody></table></div>`;
 
@@ -1872,7 +1900,7 @@
     cont.addEventListener('focusin', (ev) => { if (ev.target.classList && ev.target.classList.contains('pl-in')) ev.target.select(); });
     const pendientes = new Map();
     cont.addEventListener('change', (ev) => {
-      const el = ev.target; if (!el.classList || !el.classList.contains('pl-in')) return;
+      const el = ev.target; if (!el.classList || !el.classList.contains('pl-in') || el.readOnly) return;
       const k = el.dataset.emp + '|' + el.dataset.fecha;
       clearTimeout(pendientes.get(k)); pendientes.set(k, setTimeout(() => guardarDia(el.dataset.emp, el.dataset.fecha, el.dataset.campo), 150));
     });
@@ -2043,7 +2071,7 @@
     const opciones = (x) => {
       const elegido = x.cruce.empleado ? x.cruce.empleado.id : '';
       const cand = x.cruce.candidatos.filter((e) => e.id !== elegido);
-      return `<option value="">— No importar —</option><option value="nuevo" ${!elegido ? '' : ''}>+ Crear ficha nueva</option>
+      return `<option value="">— No importar —</option>${esLider() ? '' : '<option value="nuevo">+ Crear ficha nueva</option>'}
         ${x.cruce.empleado ? `<option value="${elegido}" selected>${esc(nombreEmpleado(x.cruce.empleado))}</option>` : ''}
         ${cand.length ? `<optgroup label="Parecidos">${cand.map((e) => `<option value="${e.id}">${esc(nombreEmpleado(e))}</option>`).join('')}</optgroup>` : ''}
         <optgroup label="Todos">${activos.map((e) => `<option value="${e.id}">${esc(nombreEmpleado(e))}</option>`).join('')}</optgroup>`;
@@ -2399,7 +2427,9 @@
         <td><strong class="mono">${esc(U.mostrar(u.usuario))}</strong><span class="sub">${esc(u.nombre && u.nombre !== u.usuario ? u.nombre : '')}</span></td>
         <td><select class="sel-rol" data-id="${u.usuario_id}" aria-label="Rol de ${esc(u.usuario)}" ${u.usuario_id === estado.perfil.id ? 'disabled' : ''}>${Object.entries(ROLES_TXT).map(([k, v]) => `<option value="${k}" ${k === u.rol ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
         <td>${u.rol === 'cliente'
-          ? ((u.empresas || []).map((e) => `<span class="chip">${esc(e.nombre)} <button class="quitar-chip" type="button" data-quitar="${e.id}" data-usuario="${u.usuario_id}" aria-label="Quitar ${esc(e.nombre)}">×</button></span>`).join(' ') || '<span class="tenue">Sin empresa: no ve nada</span>')
+          ? ((u.empresas || []).map((e) => `<div class="permiso-emp"><span class="chip">${esc(e.nombre)} <button class="quitar-chip" type="button" data-quitar="${e.id}" data-usuario="${u.usuario_id}" aria-label="Quitar ${esc(e.nombre)}">×</button></span>
+              <span class="sub">${e.acceso === 'lider' ? `<b>Líder</b> · solo horarios${e.areas && e.areas.length ? ' de ' + esc(e.areas.join(', ')) : ''}` : 'Acceso completo'} · ${e.edita_horarios ? '<b>edita horarios</b>' : 'no edita horarios'}</span>
+              <button class="btn btn-mini" type="button" data-permisos="${e.id}" data-usuario="${u.usuario_id}">Permisos</button></div>`).join('') || '<span class="tenue">Sin empresa: no ve nada</span>')
           : '<span class="tenue">Todas</span>'}</td>
         <td>${u.debe_cambiar ? '<span class="chip chip-aviso">Contraseña temporal</span>' : '<span class="chip chip-ok">Activo</span>'}${u.ultimo_ingreso ? `<span class="sub">último ingreso ${new Date(u.ultimo_ingreso).toLocaleDateString('es-CO')}</span>` : '<span class="sub">no ha entrado</span>'}</td>
         <td class="acciones-fila">${u.rol === 'cliente' ? `<button class="btn btn-mini" type="button" data-asignar="${u.usuario_id}">Asignar empresa</button>` : ''}
@@ -2413,6 +2443,28 @@
     t.querySelectorAll('[data-quitar]').forEach((b) => b.addEventListener('click', async () => {
       await intentar(() => db.rpc('quitar_usuario_empresa', { p_usuario: b.dataset.usuario, p_empresa: b.dataset.quitar }));
       aviso('Empresa retirada'); pintarUsuarios();
+    }));
+    t.querySelectorAll('[data-permisos]').forEach((b) => b.addEventListener('click', () => {
+      const u = lista.find((x) => x.usuario_id === b.dataset.usuario);
+      const e = (u.empresas || []).find((x) => x.id === b.dataset.permisos) || {};
+      const emp = estado.empresas.find((x) => x.id === e.id) || {};
+      const areasEmp = [...new Set([...(emp.areas && emp.areas.length ? emp.areas : AREAS_BASE)])];
+      const marcadas = new Set(e.areas || []);
+      abrirDialogo({
+        titulo: `Permisos de ${U.mostrar(u.usuario)} en ${e.nombre}`,
+        textoGuardar: 'Guardar permisos',
+        campos: [
+          { nombre: 'acceso', etiqueta: 'Qué puede ver', tipo: 'select', ancho: true, opciones: [['completo', 'Acceso completo (Talento Humano: nómina, reporte, empleados…)'], ['lider', 'Líder: solo Horarios, sin salarios ni nómina']] },
+          { nombre: 'edita', etiqueta: 'Edita horarios (puede programar y cambiar turnos)', tipo: 'check', ancho: true },
+          { tipo: 'texto', html: `<div class="ancho"><label>Áreas que maneja</label><p class="nota">Si no marcas ninguna, ve y edita todas las áreas.</p><div class="areas-check">${areasEmp.map((a, i) => `<label class="check"><input type="checkbox" data-area-perm value="${esc(a)}" ${marcadas.has(a) ? 'checked' : ''}> ${esc(a)}</label>`).join('')}</div></div>` },
+        ],
+        valores: { acceso: e.acceso || 'completo', edita: !!e.edita_horarios },
+        alGuardar: async (d) => {
+          const areas = [...$('#dialogo-campos').querySelectorAll('[data-area-perm]:checked')].map((x) => x.value);
+          await db.rpc('permisos_usuario_empresa', { p_usuario: u.usuario_id, p_empresa: e.id, p_acceso: d.acceso, p_edita: !!d.edita, p_areas: areas });
+          aviso('Permisos guardados'); pintarUsuarios();
+        },
+      });
     }));
     t.querySelectorAll('[data-asignar]').forEach((b) => b.addEventListener('click', () => abrirDialogo({
       titulo: 'Asignar empresa',

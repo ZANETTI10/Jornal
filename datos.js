@@ -138,12 +138,15 @@
         if (nombre === 'asignar_usuario_empresa') { (t.accesos = t.accesos || []).push({ usuario_id: 'u' + (++seq), email: args.p_email, rol: 'cliente', empresa_id: args.p_empresa }); return 'ok'; }
         if (nombre === 'usuarios_jornal') {
           const por = {};
-          (t.accesos || []).forEach((a) => { const u = (por[a.usuario_id] = por[a.usuario_id] || { usuario_id: a.usuario_id, usuario: a.usuario || a.email, email: a.email, nombre: a.nombre || '', rol: a.rol, debe_cambiar: a.debe_cambiar !== false, empresas: [] }); const e = t.empresas.find((x) => x.id === a.empresa_id); if (e) u.empresas.push({ id: e.id, nombre: e.nombre }); });
+          (t.accesos || []).forEach((a) => { const u = (por[a.usuario_id] = por[a.usuario_id] || { usuario_id: a.usuario_id, usuario: a.usuario || a.email, email: a.email, nombre: a.nombre || '', rol: a.rol, debe_cambiar: a.debe_cambiar !== false, empresas: [] }); const e = t.empresas.find((x) => x.id === a.empresa_id); if (e) u.empresas.push({ id: e.id, nombre: e.nombre, acceso: a.acceso || 'completo', edita_horarios: !!a.edita_horarios, areas: a.areas || null }); });
           return Object.values(por);
         }
         if (nombre === 'listar_usuarios') return (t.accesos || []).map((a) => ({ usuario_id: a.usuario_id, email: a.email, nombre: a.nombre || '', rol: a.rol, confirmado: false, empresas: t.empresas.filter((e) => e.id === a.empresa_id).map((e) => ({ id: e.id, nombre: e.nombre })) }));
         if (nombre === 'cambiar_rol_usuario') { (t.accesos || []).filter((a) => a.usuario_id === args.p_usuario).forEach((a) => { a.rol = args.p_rol; }); return 'ok'; }
         if (nombre === 'asignar_empresa_usuario') { const a = (t.accesos || []).find((x) => x.usuario_id === args.p_usuario); if (a) t.accesos.push({ ...a, empresa_id: args.p_empresa }); return 'ok'; }
+        if (nombre === 'mis_permisos') return [];
+        if (nombre === 'personas_horario') return t.empleados.filter((e) => e.empresa_id === args.p_empresa && e.activo !== false);
+        if (nombre === 'permisos_usuario_empresa') { (t.accesos || []).filter((a) => a.usuario_id === args.p_usuario && a.empresa_id === args.p_empresa).forEach((a) => { a.acceso = args.p_acceso; a.edita_horarios = args.p_edita; a.areas = args.p_areas; }); return null; }
         if (nombre === 'quitar_usuario_empresa') { t.accesos = (t.accesos || []).filter((a) => !(a.usuario_id === args.p_usuario && a.empresa_id === args.p_empresa)); return 'ok'; }
         return null;
       },

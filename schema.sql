@@ -749,3 +749,145 @@ begin
 end $$;
 revoke all on function public.mi_horario(text) from public;
 grant execute on function public.mi_horario(text) to anon, authenticated;
+
+-- =====================================================================
+-- 25. Permisos de horarios por usuario (dic 2026)
+--   · Nadie edita horarios salvo administradores/técnicos de Soporte TI y los usuarios
+--     a los que el administrador les active "Edita horarios" en esa empresa.
+--   · Tipo de acceso por empresa:
+--       completo → ve todo lo de su empresa (Talento Humano)
+--       lider    → SOLO ve horarios de sus áreas y los nombres de esas personas
+--                  (no ve salarios, nómina, marcaciones ni datos personales)
+--   · areas: si se llenan, solo puede ver/editar esas áreas (vacío = todas).
+-- =====================================================================
+alter table public.usuarios_empresas add column if not exists acceso text not null default 'completo';
+alter table public.usuarios_empresas add column if not exists edita_horarios boolean not null default false;
+alter table public.usuarios_empresas add column if not exists areas text[];
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'usuarios_empresas_acceso_check') then
+    alter table public.usuarios_empresas add constraint usuarios_empresas_acceso_check check (acceso in ('completo', 'lider'));
+  end if;
+end $$;
+
+-- Ve todo de la empresa: staff o usuario con acceso completo (los líderes ya no)
+create or replace function public.puede_ver_empresa(eid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.es_staff()
+      or exists (select 1 from public.usuarios_empresas where usuario_id = auth.uid() and empresa_id = eid and acceso = 'completo');
+$$;
+
+-- Pertenece a la empresa con cualquier acceso (para ver el nombre y las áreas de la empresa)
+create or replace function public.es_miembro_empresa(eid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.es_staff()
+      or exists (select 1 from public.usuarios_empresas where usuario_id = auth.uid() and empresa_id = eid);
+$$;
+
+-- Puede ver los horarios de esa área (staff, acceso completo, o líder con esa área)
+create or replace function public.puede_ver_horario(eid uuid, p_area text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.puede_ver_empresa(eid)
+      or exists (select 1 from public.usuarios_empresas ue where ue.usuario_id = auth.uid() and ue.empresa_id = eid
+                 and ue.acceso = 'lider' and (ue.areas is null or cardinality(ue.areas) = 0 or p_area = any(ue.areas)));
+$$;
+
+-- Puede editar los horarios de esa área (staff, o usuario con "Edita horarios" y esa área)
+create or replace function public.puede_editar_horario(eid uuid, p_area text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.es_staff()
+      or exists (select 1 from public.usuarios_empresas ue where ue.usuario_id = auth.uid() and ue.empresa_id = eid
+                 and ue.edita_horarios and (ue.areas is null or cardinality(ue.areas) = 0 or p_area = any(ue.areas)));
+$$;
+revoke all on function public.es_miembro_empresa(uuid), public.puede_ver_horario(uuid, text), public.puede_editar_horario(uuid, text) from public, anon;
+grant execute on function public.es_miembro_empresa(uuid), public.puede_ver_horario(uuid, text), public.puede_editar_horario(uuid, text) to authenticated;
+
+-- Área efectiva de un turno: la del turno o, si no tiene, la de la persona
+create or replace function public.area_horario(p_area text, p_empleado uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(nullif(p_area, ''), (select area from public.empleados where id = p_empleado));
+$$;
+revoke all on function public.area_horario(text, uuid) from public, anon;
+grant execute on function public.area_horario(text, uuid) to authenticated;
+
+drop policy if exists horarios_ver on public.horarios;
+drop policy if exists horarios_editar on public.horarios;
+drop policy if exists horarios_cambiar on public.horarios;
+drop policy if exists horarios_quitar on public.horarios;
+create policy horarios_ver on public.horarios for select to authenticated
+  using (public.puede_ver_horario(empresa_id, public.area_horario(area, empleado_id)));
+create policy horarios_editar on public.horarios for insert to authenticated
+  with check (public.puede_editar_horario(empresa_id, public.area_horario(area, empleado_id)));
+create policy horarios_cambiar on public.horarios for update to authenticated
+  using (public.puede_editar_horario(empresa_id, public.area_horario(area, empleado_id)))
+  with check (public.puede_editar_horario(empresa_id, public.area_horario(area, empleado_id)));
+create policy horarios_quitar on public.horarios for delete to authenticated
+  using (public.puede_editar_horario(empresa_id, public.area_horario(area, empleado_id)));
+
+-- Los líderes ven el nombre, áreas y jornada de su empresa
+drop policy if exists empresas_select on public.empresas;
+create policy empresas_select on public.empresas for select to authenticated using (public.es_miembro_empresa(id));
+
+-- Personas que un líder puede programar: solo lo necesario para el horario (sin salario ni documento)
+create or replace function public.personas_horario(p_empresa uuid)
+returns table(id uuid, nombres text, apellidos text, area text, cargo text, codigo_biometrico text, celular text, token_horario text, activo boolean, fecha_retiro date)
+language sql stable security definer set search_path = public as $$
+  select e.id, e.nombres, e.apellidos, e.area, e.cargo, e.codigo_biometrico::text, e.celular, e.token_horario, e.activo, e.fecha_retiro
+  from public.empleados e
+  where e.empresa_id = p_empresa and e.activo is not false
+    and public.puede_ver_horario(p_empresa, e.area)
+  order by e.nombres;
+$$;
+revoke all on function public.personas_horario(uuid) from public, anon;
+grant execute on function public.personas_horario(uuid) to authenticated;
+
+-- Mis permisos en cada empresa (para que la app muestre u oculte cosas)
+create or replace function public.mis_permisos()
+returns table(empresa_id uuid, acceso text, edita_horarios boolean, areas text[])
+language sql stable security definer set search_path = public as $$
+  select ue.empresa_id, ue.acceso, ue.edita_horarios, ue.areas from public.usuarios_empresas ue where ue.usuario_id = auth.uid();
+$$;
+revoke all on function public.mis_permisos() from public, anon;
+grant execute on function public.mis_permisos() to authenticated;
+
+-- El administrador define el acceso de un usuario en una empresa
+create or replace function public.permisos_usuario_empresa(p_usuario uuid, p_empresa uuid, p_acceso text, p_edita boolean, p_areas text[])
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'Solo un administrador puede cambiar permisos'; end if;
+  if p_acceso not in ('completo', 'lider') then raise exception 'Acceso no válido'; end if;
+  update public.usuarios_empresas
+     set acceso = p_acceso, edita_horarios = coalesce(p_edita, false),
+         areas = case when p_areas is null or cardinality(p_areas) = 0 then null else p_areas end
+   where usuario_id = p_usuario and empresa_id = p_empresa;
+  if not found then raise exception 'Ese usuario no tiene acceso a esa empresa'; end if;
+end $$;
+revoke all on function public.permisos_usuario_empresa(uuid, uuid, text, boolean, text[]) from public, anon;
+grant execute on function public.permisos_usuario_empresa(uuid, uuid, text, boolean, text[]) to authenticated;
+
+-- La lista de usuarios del administrador ahora trae los permisos por empresa
+create or replace function public.usuarios_jornal()
+returns table(usuario_id uuid, usuario text, email text, nombre text, rol text, ultimo_ingreso timestamptz, debe_cambiar boolean, empresas jsonb)
+language sql stable security definer set search_path = public, auth as $$
+  select u.id,
+         coalesce(u.raw_user_meta_data->>'usuario', u.email::text),
+         u.email::text, coalesce(u.raw_user_meta_data->>'nombre', p.nombre), coalesce(p.rol, 'cliente'), u.last_sign_in_at,
+         coalesce((u.raw_user_meta_data->>'debe_cambiar_clave')::boolean, false),
+         coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.nombre, 'acceso', ue.acceso, 'edita_horarios', ue.edita_horarios, 'areas', ue.areas) order by e.nombre)
+                   from public.usuarios_empresas ue join public.empresas e on e.id = ue.empresa_id
+                   where ue.usuario_id = u.id), '[]'::jsonb)
+  from auth.users u left join public.usuarios_perfil p on p.id = u.id
+  where public.es_admin()
+  order by 2;
+$$;
+
+-- El enlace nuevo de horario también lo puede pedir quien programa esa área
+create or replace function public.nuevo_token_horario(p_empleado uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_emp uuid; v_area text; v_tok text;
+begin
+  select empresa_id, area into v_emp, v_area from public.empleados where id = p_empleado;
+  if v_emp is null or not (public.puede_ver_empresa(v_emp) or public.puede_editar_horario(v_emp, v_area)) then raise exception 'Sin permiso'; end if;
+  v_tok := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  update public.empleados set token_horario = v_tok where id = p_empleado;
+  return v_tok;
+end $$;

@@ -657,3 +657,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); -webkit-backdrop-filter: blu
 .pl-total b { font-size: 1rem; }
 .pl-dif { font-weight: 700; } .pl-dif.pos { color: var(--sello, #007aff); } .pl-dif.neg { color: var(--critico, #d70015); }
 .tabla-planilla .btn-wa { margin-top: 6px; }
+
+/* Permisos por empresa en Usuarios */
+.permiso-emp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0; }
+.permiso-emp .sub { display: inline; }
+.areas-check { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.areas-check .check { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
