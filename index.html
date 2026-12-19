@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>Jornal</title>
 <link rel="preload" href="sora.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=20261214b">
+<link rel="stylesheet" href="style.css?v=20261218a">
 </head>
 <body>
 <!--CUERPO-->
@@ -200,6 +200,9 @@
           <button id="hor-ant" class="btn" type="button">Semana anterior</button>
           <button id="hor-sig" class="btn" type="button">Semana siguiente</button>
           <button id="hor-copiar" class="btn" type="button">Copiar semana anterior</button>
+          <button id="hor-importar" class="btn" type="button" title="Subir las planillas en Excel de los líderes">Importar planilla</button>
+          <button id="hor-enviar" class="btn btn-primario" type="button" title="Enviar a cada persona su horario por WhatsApp">Enviar horarios</button>
+          <input id="hor-archivo" type="file" accept=".xlsx,.xls,.xlsm" multiple hidden>
         </div>
       </div>
       <div id="hor-modos" class="subnav" aria-label="Horarios">
@@ -270,10 +273,11 @@
 <!--/CUERPO-->
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261214b"></script>
-<script src="calculo.js?v=20261214b"></script>
-<script src="datos.js?v=20261214b"></script>
-<script src="rostro.js?v=20261214b"></script>
-<script src="app.js?v=20261214b"></script>
+<script src="config.js?v=20261218a"></script>
+<script src="calculo.js?v=20261218a"></script>
+<script src="planilla.js?v=20261218a"></script>
+<script src="datos.js?v=20261218a"></script>
+<script src="rostro.js?v=20261218a"></script>
+<script src="app.js?v=20261218a"></script>
 </body>
 </html>

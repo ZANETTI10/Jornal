@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://klsomxbzefbqugotglmh.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Mi horario · Jornal</title>
+<style>
+  :root { --fondo: #f2f2f7; --tarjeta: #fff; --tinta: #1c1c1e; --suave: #6e6e73; --linea: #e5e5ea; --azul: #007aff; --verde: #248a3d; --rojo: #d70015; --naranja: #c93400; --chip: #eef3ff; --off: #f2f2f7; }
+  @media (prefers-color-scheme: dark) { :root { --fondo: #000; --tarjeta: #1c1c1e; --tinta: #f5f5f7; --suave: #98989d; --linea: #2c2c2e; --azul: #0a84ff; --verde: #30d158; --rojo: #ff453a; --naranja: #ff9f0a; --chip: #0a2a55; --off: #2c2c2e; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fondo); color: var(--tinta); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 560px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom)); }
+  .marca { color: var(--suave); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; font-weight: 600; }
+  h1 { font-size: 1.9rem; margin: 2px 0 2px; letter-spacing: -0.02em; }
+  .sub { color: var(--suave); font-size: 0.92rem; }
+  .semanas { display: flex; background: var(--linea); border-radius: 10px; padding: 2px; margin: 18px 0 14px; }
+  .semanas button { flex: 1; border: 0; background: transparent; color: var(--tinta); font: inherit; font-size: 0.9rem; padding: 7px 4px; border-radius: 8px; cursor: pointer; }
+  .semanas button.activa { background: var(--tarjeta); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .resumen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .cifra { background: var(--tarjeta); border-radius: 14px; padding: 10px 12px; }
+  .cifra small { display: block; color: var(--suave); font-size: 0.75rem; }
+  .cifra b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--verde); } .neg { color: var(--rojo); }
+  .dias { display: grid; gap: 8px; }
+  .dia { background: var(--tarjeta); border-radius: 14px; padding: 12px 14px; display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; }
+  .dia.hoy { outline: 2px solid var(--azul); }
+  .dia.descanso { background: var(--off); }
+  .fecha { text-align: center; line-height: 1.1; }
+  .fecha small { display: block; color: var(--suave); font-size: 0.75rem; text-transform: uppercase; }
+  .fecha b { font-size: 1.45rem; }
+  .turno { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .detalle { color: var(--suave); font-size: 0.85rem; }
+  .chip { display: inline-block; background: var(--chip); color: var(--azul); border-radius: 99px; padding: 1px 8px; font-size: 0.78rem; font-weight: 600; margin-top: 3px; }
+  .horas { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.85rem; color: var(--suave); }
+  .horas b { display: block; color: var(--tinta); font-size: 1rem; }
+  .aviso { background: var(--tarjeta); border-radius: 14px; padding: 18px; text-align: center; color: var(--suave); }
+  .nota { color: var(--suave); font-size: 0.8rem; margin-top: 16px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <div class="marca" id="empresa">Jornal</div>
+  <h1 id="saludo">Mi horario</h1>
+  <div class="sub" id="rango">Cargando…</div>
+  <div class="semanas" id="semanas" hidden>
+    <button type="button" data-s="0">Semana pasada</button>
+    <button type="button" data-s="1" class="activa">Esta semana</button>
+    <button type="button" data-s="2">Próxima</button>
+  </div>
+  <div class="resumen" id="resumen" hidden></div>
+  <div class="dias" id="dias"></div>
+  <p class="nota" id="nota" hidden>Las horas trabajadas salen del reloj de huella. Si algo no cuadra, habla con tu líder o con Talento Humano.</p>
+</main>
+<script src="config.js?v=20261218a"></script>
+<script src="horario.js?v=20261218a"></script>
+</body>
+</html>

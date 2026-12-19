@@ -691,3 +691,61 @@ alter table public.empresas add column if not exists banco_horas_desde date;    
 -- =====================================================================
 alter table public.empresas add column if not exists recargo_dominical_emp numeric(6,4) check (recargo_dominical_emp >= 0 and recargo_dominical_emp <= 4);
 alter table public.empresas add column if not exists recargo_festivo_emp numeric(6,4) check (recargo_festivo_emp >= 0 and recargo_festivo_emp <= 4);
+
+-- =====================================================================
+-- 24. Horario personal compartible (dic 2026)
+--     Cada empleado tiene un enlace secreto para ver SU horario y sus marcaciones
+--     sin iniciar sesión: zanetti10.github.io/Jornal/horario.html?t=<token>.
+--     El token es aleatorio (2 UUID v4, 64 caracteres), no es el id del empleado,
+--     y se puede cambiar para invalidar un enlace que se haya filtrado.
+-- =====================================================================
+alter table public.empleados add column if not exists token_horario text;
+update public.empleados set token_horario = replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') where token_horario is null;
+alter table public.empleados alter column token_horario set default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+create unique index if not exists empleados_token_horario_key on public.empleados(token_horario);
+
+-- Cambia el enlace de una persona (solo quien administra esa empresa)
+create or replace function public.nuevo_token_horario(p_empleado uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_emp uuid; v_tok text;
+begin
+  select empresa_id into v_emp from public.empleados where id = p_empleado;
+  if v_emp is null or not public.puede_ver_empresa(v_emp) then raise exception 'Sin permiso'; end if;
+  v_tok := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  update public.empleados set token_horario = v_tok where id = p_empleado;
+  return v_tok;
+end $$;
+revoke all on function public.nuevo_token_horario(uuid) from public, anon;
+grant execute on function public.nuevo_token_horario(uuid) to authenticated;
+
+-- Lo que ve la persona con su enlace: su nombre, la empresa, sus turnos y sus marcaciones
+-- de la semana pasada, esta y la siguiente. Nada de salario ni datos de otras personas.
+create or replace function public.mi_horario(p_token text)
+returns json language plpgsql stable security definer set search_path = public as $$
+declare e record; v_hoy date := (now() at time zone 'America/Bogota')::date; v_ini date; v_fin date;
+begin
+  if p_token is null or length(p_token) < 40 then return null; end if;
+  select em.id, em.nombres, em.empresa_id, em.codigo_biometrico, emp.nombre as empresa, emp.jornada_semanal
+    into e from public.empleados em join public.empresas emp on emp.id = em.empresa_id
+   where em.token_horario = p_token and em.activo is not false and (em.fecha_retiro is null or em.fecha_retiro >= v_hoy);
+  if not found then return null; end if;
+  v_ini := date_trunc('week', v_hoy)::date - 7;   -- lunes de la semana pasada
+  v_fin := v_ini + 20;                             -- domingo de la semana siguiente
+  return json_build_object(
+    'nombre', split_part(trim(e.nombres), ' ', 1),
+    'empresa', e.empresa,
+    'jornada', e.jornada_semanal,
+    'hoy', v_hoy, 'desde', v_ini, 'hasta', v_fin,
+    'turnos', coalesce((select json_agg(json_build_object('fecha', h.fecha, 'estado', h.estado,
+        'am_entrada', to_char(h.am_entrada, 'HH24:MI'), 'am_salida', to_char(h.am_salida, 'HH24:MI'),
+        'pm_entrada', to_char(h.pm_entrada, 'HH24:MI'), 'pm_salida', to_char(h.pm_salida, 'HH24:MI'),
+        'funcion', h.funcion) order by h.fecha)
+      from public.horarios h where h.empleado_id = e.id and h.fecha between v_ini and v_fin), '[]'::json),
+    'marcas', coalesce((select json_agg(to_char(m.fecha_hora, 'YYYY-MM-DD"T"HH24:MI') order by m.fecha_hora)
+      from public.marcaciones m where m.empresa_id = e.empresa_id and m.anulada = false
+        and (m.empleado_id = e.id or (m.empleado_id is null and m.codigo_biometrico = e.codigo_biometrico))
+        and m.fecha_hora >= v_ini and m.fecha_hora < least(v_fin, v_hoy) + 2), '[]'::json)
+  );
+end $$;
+revoke all on function public.mi_horario(text) from public;
+grant execute on function public.mi_horario(text) to anon, authenticated;

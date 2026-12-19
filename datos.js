@@ -57,6 +57,13 @@
         }
         return salida;
       },
+      async guardarVarios(tabla, filas, conflicto) {
+        const salida = [];
+        for (let i = 0; i < filas.length; i += 500) {
+          const { data, error } = await sb.from(tabla).upsert(filas.slice(i, i + 500), { onConflict: conflicto }).select(); fallo(error); salida.push(...data);
+        }
+        return salida;
+      },
       async rpc(nombre, args) { const { data, error } = await sb.rpc(nombre, args); fallo(error); return data; },
       tipoEnlace: TIPO_ENLACE,
       async cambiarClave(clave) { const { error } = await sb.auth.updateUser({ password: clave, data: { debe_cambiar_clave: false } }); fallo(error); },
@@ -151,6 +158,14 @@
       },
       async actualizar(tabla, idFila, cambios) { const f = t[tabla].find((x) => x.id === idFila); if (f) Object.assign(f, cambios); },
       async eliminar(tabla, idFila) { t[tabla] = t[tabla].filter((x) => x.id !== idFila); },
+      async guardarVarios(tabla, filas, conflicto) {
+        const llaves = conflicto.split(','); const lista = (t[tabla] = t[tabla] || []); const salida = [];
+        for (const x of filas) {
+          const f = lista.find((y) => llaves.every((k) => String(y[k]) === String(x[k])));
+          if (f) { Object.assign(f, x); salida.push(f); } else { const n = { id: id(), ...x }; lista.push(n); salida.push(n); }
+        }
+        return salida;
+      },
       async guardarMarcaciones(filas) {
         const llave = (m) => `${m.empresa_id}|${m.codigo_biometrico}|${m.fecha_hora}`;
         const existentes = new Set(t.marcaciones.map(llave));

@@ -817,7 +817,7 @@
   let thTab = 'avisos', thDatos = null;
   const diaSemana = (iso) => C.aFecha(iso).getUTCDay();
   const sumarIso = (iso, n) => C.isoDia(C.sumarDias(C.aFecha(iso), n));
-  const docProvisional = (e) => /^(ZK-|R-)/i.test(String(e.documento || ''));
+  const docProvisional = (e) => /^(ZK-|R-|PL-)/i.test(String(e.documento || ''));
 
   async function datosHumana(empresa) {
     const hoy = hoyLocal();
@@ -1649,6 +1649,7 @@
     $('#hor-rango').textContent = `${fechaLarga(dias[0])} → ${fechaLarga(dias[6])}`;
     $$('#hor-modos button').forEach((b) => b.classList.toggle('activa', b.dataset.modo === horModo));
     $('#hor-copiar').hidden = horModo !== 'programar';
+    $('#hor-enviar').hidden = horModo !== 'programar';
     const cont = $('#horarios');
     if (!estado.empresaId) { cont.innerHTML = '<div class="vacio"><h2>Elige una empresa</h2></div>'; return; }
     const hs = await intentar(() => db.listar('horarios', { eq: { empresa_id: estado.empresaId }, gte: { fecha: dias[0] }, lte: { fecha: dias[6] } }));
@@ -1667,7 +1668,7 @@
       const totalSemana = (e) => dias.reduce((s, d) => s + horasProg(mapa.get(e.id + '|' + d)), 0);
       const programados = emps.filter((e) => dias.some((d) => mapa.has(e.id + '|' + d))).length;
       cont.innerHTML = `<p class="nota">Toca una casilla para programar el turno de esa persona ese día. ${programados} de ${emps.length} personas tienen horario esta semana.</p>
-        <div class="tabla-envoltura"><table class="tabla tabla-horarios">${cabeza}<tbody>${filasConGrupo(emps, (e) => `<tr><td>${esc(nombreEmpleado(e))}<span class="sub">Código ${esc(e.codigo_biometrico || '—')}</span><select class="sel-area" data-area-emp="${e.id}" aria-label="Área de ${esc(nombreEmpleado(e))}"><option value="">Sin área</option>${areas.map((a) => `<option ${a === e.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>${dias.map((d) => {
+        <div class="tabla-envoltura"><table class="tabla tabla-horarios">${cabeza}<tbody>${filasConGrupo(emps, (e) => `<tr><td>${esc(nombreEmpleado(e))}<span class="sub">Código ${esc(e.codigo_biometrico || '—')}</span><button class="btn btn-mini btn-wa" type="button" data-compartir="${e.id}" title="Enviar su horario por WhatsApp">Enviar horario</button><select class="sel-area" data-area-emp="${e.id}" aria-label="Área de ${esc(nombreEmpleado(e))}"><option value="">Sin área</option>${areas.map((a) => `<option ${a === e.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>${dias.map((d) => {
           const h = mapa.get(e.id + '|' + d);
           let txt;
           if (!h) txt = '<span class="tenue">—</span>';
@@ -1680,6 +1681,7 @@
         await db.actualizar('empleados', e.id, { area: sel.value || null }); e.area = sel.value || null;
         aviso(`${nombreEmpleado(e)} quedó en ${sel.value || 'Sin área'}`);
       })));
+      cont.querySelectorAll('[data-compartir]').forEach((b) => b.addEventListener('click', () => compartirHorario(estado.empleados.find((x) => x.id === b.dataset.compartir), dias, mapa)));
       cont.querySelectorAll('.celda-hor').forEach((td) => {
         const abrir = () => editarHorario(estado.empleados.find((x) => x.id === td.dataset.emp), td.dataset.fecha, mapa.get(td.dataset.emp + '|' + td.dataset.fecha), dias, mapa);
         td.addEventListener('click', abrir);
@@ -1697,13 +1699,14 @@
     const filas = emps.map((e) => {
       const propias = marc.filter((m) => (m.empleado_id ? m.empleado_id === e.id : String(m.codigo_biometrico) === String(e.codigo_biometrico)));
       const { turnos } = C.emparejarMarcaciones(propias);
-      let sp = 0, sl = 0;
+      let sp = 0, sl = 0, spPas = 0, slPas = 0;
       const celdas = dias.map((d) => {
         const h = mapa.get(e.id + '|' + d);
         const ts = turnos.filter((t) => t.fecha === d);
         const prog = horasProg(h), lab = ts.reduce((s, t) => s + t.minutos / 60, 0);
         const marcas = propias.filter((m) => m.fecha_hora.slice(0, 10) === d).length;
         sp += prog; sl += lab;
+        if (d < hoy) { spPas += prog; slPas += lab; }
         if (d <= hoy || prog) {
           const k = areaDe(e, h) + '|' + d; const ag = porArea.get(k) || { prog: 0, lab: 0, pProg: 0, pLab: 0, faltas: 0, tarde: 0 };
           ag.prog += prog; ag.lab += d <= hoy ? lab : 0; if (prog) ag.pProg++; if (lab > 0 && d <= hoy) ag.pLab++;
@@ -1728,7 +1731,7 @@
         };
       });
       tot.prog += sp; tot.lab += sl;
-      return { e, celdas, sp, sl };
+      return { e, celdas, sp, sl, saldo: slPas - spPas };
     }).filter((f) => f.sp > 0 || f.sl > 0);
     const resumenHtml = `
       <div class="resumen">
@@ -1755,8 +1758,8 @@
       return;
     }
     cont.innerHTML = resumenHtml + `
-      <p class="nota">En cada día: horas programadas / horas laboradas según el reloj, y la diferencia.</p>
-      <div class="tabla-envoltura"><table class="tabla tabla-horarios">${cabeza}<tbody>${filasConGrupo(filas, (f) => `<tr><td>${esc(nombreEmpleado(f.e))}<span class="sub">Código ${esc(f.e.codigo_biometrico || '—')}</span></td>${f.celdas.map((c) => `<td class="${c.cls}">${c.txt}</td>`).join('')}<td class="num"><b>${h2(f.sp)} / ${h2(f.sl)}</b></td></tr>`, 9)
+      <p class="nota">En cada día: horas programadas / horas laboradas según el reloj, y la diferencia. Al final, el saldo de la semana hasta ayer (tiempo por tiempo): <b>le debemos</b> si trabajó más de lo programado, <b>nos debe</b> si trabajó menos.</p>
+      <div class="tabla-envoltura"><table class="tabla tabla-horarios">${cabeza}<tbody>${filasConGrupo(filas, (f) => `<tr><td>${esc(nombreEmpleado(f.e))}<span class="sub">Código ${esc(f.e.codigo_biometrico || '—')}</span></td>${f.celdas.map((c) => `<td class="${c.cls}">${c.txt}</td>`).join('')}<td class="num"><b>${h2(f.sp)} / ${h2(f.sl)}</b>${f.sp ? `<span class="sub"><span class="chip ${bancoClase(f.saldo)}">${bancoTxt(f.saldo)}</span></span>` : ''}</td></tr>`, 9)
         || '<tr><td colspan="9" class="tenue">No hay horarios ni marcaciones esta semana. Programa los turnos en la pestaña Programación.</td></tr>'}</tbody></table></div>`;
   }
 
@@ -1811,6 +1814,169 @@
     if (nuevos.length) await db.insertar('horarios', nuevos);
     aviso(`${nuevos.length} turnos copiados de la semana anterior`); pintarHorarios();
   }));
+
+
+  // ------------------------------------------------------------------
+  // Compartir el horario: enlace personal (horario.html?t=…) y mensaje de WhatsApp
+  // ------------------------------------------------------------------
+  const h12 = (t) => { if (!t) return ''; let h = +t.slice(0, 2); const m = t.slice(3, 5); const sf = h >= 12 && h < 24 ? 'pm' : 'am'; h = h % 12 || 12; return `${h}:${m} ${sf}`; };
+  const DIA_LARGO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const enlaceHorario = (e) => (e && e.token_horario ? new URL('horario.html?t=' + e.token_horario, location.href).href : '');
+  function textoHorario(e, dias, mapa) {
+    const lineas = dias.map((d) => {
+      const h = mapa.get(e.id + '|' + d); const f = C.aFecha(d);
+      const dia = `${DIA_LARGO[f.getUTCDay()]} ${f.getUTCDate()}`;
+      if (!h) return `${dia}: —`;
+      if (h.estado !== 'trabaja') return `${dia}: *${(ESTADOS_HOR.find((x) => x[0] === h.estado) || [])[1] || h.estado}*`;
+      const t = [h.am_entrada && `${h12(h.am_entrada)} a ${h12(h.am_salida)}`, h.pm_entrada && `${h12(h.pm_entrada)} a ${h12(h.pm_salida)}`].filter(Boolean).join(' y ');
+      return `${dia}: ${t}${h.funcion ? ` · ${h.funcion}` : ''}`;
+    });
+    const total = dias.reduce((t, d) => t + horasProg(mapa.get(e.id + '|' + d)), 0);
+    const nombre = String(e.nombres || '').trim().split(/\s+/)[0];
+    const link = enlaceHorario(e);
+    return `Hola ${nombre} 👋 Este es tu horario de la semana del ${fechaLarga(dias[0])} al ${fechaLarga(dias[6])}:\n\n${lineas.join('\n')}\n\nTotal programado: ${h2(total)} h${link ? `\n\nAquí ves tu horario y las horas que llevas trabajadas:\n${link}` : ''}`;
+  }
+  const celularWa = (e) => { const c = String(e.celular || '').replace(/\D/g, ''); return c.length === 10 ? '57' + c : c.length >= 11 ? c : ''; };
+  async function copiar(texto) { try { await navigator.clipboard.writeText(texto); return true; } catch (_) { return false; } }
+  async function compartirHorario(e, dias, mapa) {
+    if (!e) return;
+    const texto = textoHorario(e, dias, mapa);
+    const cel = celularWa(e);
+    if (cel) { window.open(`https://wa.me/${cel}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener'); return; }
+    const ok = await copiar(texto);
+    aviso(ok ? `${nombreEmpleado(e)} no tiene celular en su ficha: copié el mensaje para que lo pegues en WhatsApp.` : 'Pon el celular de esta persona en su ficha (Empleados) para enviarle el horario.');
+  }
+  // Lista de toda la semana para enviar uno por uno
+  $('#hor-enviar').addEventListener('click', () => intentar(async () => {
+    const ini = lunesDe($('#hor-semana').value || hoyLocal());
+    const dias = [...Array(7)].map((_, i) => C.isoDia(C.sumarDias(C.aFecha(ini), i)));
+    const hs = await db.listar('horarios', { eq: { empresa_id: estado.empresaId }, gte: { fecha: dias[0] }, lte: { fecha: dias[6] } });
+    const mapa = new Map(hs.map((h) => [h.empleado_id + '|' + h.fecha, h]));
+    const area = $('#hor-area').value;
+    const gente = estado.empleados.filter((e) => e.activo !== false && dias.some((d) => mapa.has(e.id + '|' + d)) && (!area || (e.area || 'Sin área') === area))
+      .sort((a, b) => nombreEmpleado(a).localeCompare(nombreEmpleado(b)));
+    if (!gente.length) { aviso('Nadie tiene horario programado esta semana.'); return; }
+    const sinCel = gente.filter((e) => !celularWa(e)).length;
+    abrirDialogo({
+      titulo: `Enviar horarios · ${fechaLarga(dias[0])} → ${fechaLarga(dias[6])}`,
+      textoGuardar: 'Listo',
+      campos: [{ tipo: 'texto', html: `<div class="ancho"><p class="nota">Toca <b>WhatsApp</b> en cada persona: se abre el chat con su horario y su enlace personal listos; tú le das enviar. ${sinCel ? `<b>${sinCel}</b> no tienen celular en la ficha: con <b>Copiar</b> pegas el mensaje donde quieras.` : ''} El enlace es solo de esa persona y muestra sus turnos y las horas que lleva trabajadas.</p>
+        <ul class="lista-envio">${gente.map((e) => `<li><div><b>${esc(nombreEmpleado(e))}</b><span class="sub">${esc(e.area || 'Sin área')} · ${h2(dias.reduce((t, d) => t + horasProg(mapa.get(e.id + '|' + d)), 0))} h${celularWa(e) ? '' : ' · sin celular'}</span></div>
+          <span class="acciones-fila">${celularWa(e) ? `<button class="btn btn-mini btn-primario" type="button" data-wa="${e.id}">WhatsApp</button>` : ''}<button class="btn btn-mini" type="button" data-copiar="${e.id}">Copiar</button><button class="btn btn-mini btn-fantasma" type="button" data-nuevo-enlace="${e.id}" title="Si el enlace llegó a otra persona, crea uno nuevo y el anterior deja de funcionar">Nuevo enlace</button></span></li>`).join('')}</ul></div>` }],
+      alGuardar: async () => {},
+    });
+    const caja = $('#dialogo-campos');
+    caja.querySelectorAll('[data-wa]').forEach((b) => b.addEventListener('click', () => { const e = gente.find((x) => x.id === b.dataset.wa); window.open(`https://wa.me/${celularWa(e)}?text=${encodeURIComponent(textoHorario(e, dias, mapa))}`, '_blank', 'noopener'); b.textContent = 'Abierto ✓'; }));
+    caja.querySelectorAll('[data-copiar]').forEach((b) => b.addEventListener('click', async () => { const e = gente.find((x) => x.id === b.dataset.copiar); b.textContent = (await copiar(textoHorario(e, dias, mapa))) ? 'Copiado ✓' : 'No se pudo copiar'; }));
+    caja.querySelectorAll('[data-nuevo-enlace]').forEach((b) => b.addEventListener('click', () => intentar(async () => {
+      const e = gente.find((x) => x.id === b.dataset.nuevoEnlace);
+      const tok = await db.rpc('nuevo_token_horario', { p_empleado: e.id });
+      if (tok) { e.token_horario = tok; const en = estado.empleados.find((x) => x.id === e.id); if (en) en.token_horario = tok; }
+      b.textContent = 'Enlace nuevo ✓'; aviso(`El enlace anterior de ${nombreEmpleado(e)} ya no funciona. Envíale el nuevo.`);
+    })));
+  }));
+
+  // ------------------------------------------------------------------
+  // Importar planillas de horarios en Excel (las que arman los líderes)
+  // Une varios archivos, cruza los nombres con los empleados y verifica los totales.
+  // ------------------------------------------------------------------
+  $('#hor-importar').addEventListener('click', () => $('#hor-archivo').click());
+  $('#hor-archivo').addEventListener('change', (ev) => intentar(async () => {
+    const archivos = [...ev.target.files]; ev.target.value = '';
+    if (!archivos.length) return;
+    if (!estado.empresaId) { aviso('Elige primero la empresa.'); return; }
+    await cargarXLSX();
+    const P = window.JornalPlanilla; const semanas = [], avisos = [];
+    for (const f of archivos) {
+      try {
+        const libro = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+        const r = P.leerLibro(XLSX, libro, f.name);
+        semanas.push(...r.semanas); avisos.push(...r.avisos);
+        if (!r.semanas.length) avisos.push(`${f.name}: no tiene hojas con el formato de horarios (fila "PERIODO:" con las fechas).`);
+      } catch (e) { avisos.push(`${f.name}: no se pudo leer (${e.message}).`); }
+    }
+    if (!semanas.length) { aviso(avisos[0] || 'No encontré horarios en esos archivos.'); return; }
+    vistaPreviaPlanilla(semanas, avisos);
+  }));
+
+  function vistaPreviaPlanilla(semanas, avisosGen) {
+    const P = window.JornalPlanilla;
+    const areas = areasEmpresa();
+    const areaDeHoja = (a) => (a ? areas.find((x) => P.norm(x) === P.norm(a)) || a.charAt(0).toUpperCase() + a.slice(1).toLowerCase() : null);
+    // Personas únicas (por nombre) con sus semanas
+    const personas = new Map();
+    semanas.sort((a, b) => a.desde.localeCompare(b.desde));
+    const semanasUnicas = [...new Set(semanas.map((s) => s.desde))];
+    for (const s of semanas) for (const p of s.personas) {
+      const k = P.norm(p.nombre);
+      const x = personas.get(k) || { nombre: p.nombre, rol: p.rol, semanas: {}, avisos: [], archivos: new Set() };
+      const prev = x.semanas[s.desde];
+      if (prev) x.avisos.push(`Aparece en dos planillas la semana del ${fechaLarga(s.desde)} (${[...x.archivos].join(', ')} y ${s.archivo}); queda la de ${s.archivo}.`);
+      x.semanas[s.desde] = { total: p.total, totalExcel: p.totalExcel, dias: p.dias, area: areaDeHoja(s.area) };
+      x.archivos.add(s.archivo); x.avisos.push(...p.avisos.map((a) => `${fechaLarga(s.desde)}: ${a}`));
+      personas.set(k, x);
+    }
+    const activos = estado.empleados.filter((e) => e.activo !== false).sort((a, b) => nombreEmpleado(a).localeCompare(nombreEmpleado(b)));
+    const lista = [...personas.values()].map((x) => ({ ...x, cruce: P.emparejar(x.nombre, estado.empleados) }));
+    const sinCruce = lista.filter((x) => !x.cruce.empleado).length;
+    const conAvisos = lista.filter((x) => x.avisos.length).length;
+    const opciones = (x) => {
+      const elegido = x.cruce.empleado ? x.cruce.empleado.id : '';
+      const cand = x.cruce.candidatos.filter((e) => e.id !== elegido);
+      return `<option value="">— No importar —</option><option value="nuevo" ${!elegido ? '' : ''}>+ Crear ficha nueva</option>
+        ${x.cruce.empleado ? `<option value="${elegido}" selected>${esc(nombreEmpleado(x.cruce.empleado))}</option>` : ''}
+        ${cand.length ? `<optgroup label="Parecidos">${cand.map((e) => `<option value="${e.id}">${esc(nombreEmpleado(e))}</option>`).join('')}</optgroup>` : ''}
+        <optgroup label="Todos">${activos.map((e) => `<option value="${e.id}">${esc(nombreEmpleado(e))}</option>`).join('')}</optgroup>`;
+    };
+    const celdaSemana = (x, desde) => {
+      const w = x.semanas[desde]; if (!w) return '<td class="tenue">—</td>';
+      const cuadra = w.totalExcel === null || Math.abs(w.totalExcel - w.total) < 0.05;
+      return `<td class="num"><b>${h2(w.total)} h</b><span class="sub">${w.totalExcel === null ? 'sin total en Excel' : cuadra ? '✓ coincide con el Excel' : `⚠ Excel dice ${h2(w.totalExcel)} h`}</span></td>`;
+    };
+    $('#dialogo').classList.add('dialogo-ancho');
+    $('#dialogo').addEventListener('close', () => $('#dialogo').classList.remove('dialogo-ancho'), { once: true });
+    abrirDialogo({
+      titulo: `Importar horarios · ${semanasUnicas.length} semana${semanasUnicas.length > 1 ? 's' : ''}, ${lista.length} personas`,
+      textoGuardar: 'Guardar horarios',
+      campos: [{ tipo: 'texto', html: `<div class="ancho">
+        <p class="nota">Revisa a quién corresponde cada nombre de la planilla. ${sinCruce ? `<b>${sinCruce}</b> no se encontraron en Jornal: elige la persona o crea su ficha.` : 'Todos los nombres se encontraron.'} Los turnos que ya estaban programados esos días para esas personas se reemplazan.</p>
+        ${avisosGen.length ? `<div class="alerta-rep ar-aviso">${avisosGen.map(esc).join('<br>')}</div>` : ''}
+        <div class="tabla-envoltura"><table class="tabla tabla-import"><thead><tr><th>En la planilla</th><th>Persona en Jornal</th>${semanasUnicas.map((d) => `<th class="num">Semana ${fechaLarga(d)}</th>`).join('')}</tr></thead><tbody>
+        ${lista.map((x, i) => `<tr class="${x.cruce.empleado ? '' : 'fila-falta'}"><td><b>${esc(x.nombre)}</b><span class="sub">${esc([x.rol, [...x.archivos].join(', ')].filter(Boolean).join(' · '))}</span>${x.avisos.length ? `<span class="sub aviso-import">⚠ ${x.avisos.map(esc).join('<br>⚠ ')}</span>` : ''}</td>
+          <td><select data-imp="${i}">${opciones(x)}</select></td>${semanasUnicas.map((d) => celdaSemana(x, d)).join('')}</tr>`).join('')}
+        </tbody></table></div>
+        ${conAvisos ? `<p class="nota">⚠ ${conAvisos} persona${conAvisos > 1 ? 's tienen' : ' tiene'} algo raro en la planilla (por ejemplo una salida antes de la entrada). Ese turno no se toma: corrígelo después en Horarios o en el Excel y vuelve a importar.</p>` : ''}
+      </div>` }],
+      alGuardar: async () => {
+        const caja = $('#dialogo-campos');
+        const smmlv = C.parametroVigente(estado.parametros, hoyLocal()).smmlv;
+        const filas = []; let creados = 0;
+        for (const [i, x] of lista.entries()) {
+          const v = caja.querySelector(`[data-imp="${i}"]`).value;
+          if (!v) continue;
+          let empId = v;
+          const areaP = Object.values(x.semanas).map((w) => w.area).find(Boolean) || null;
+          if (v === 'nuevo') {
+            const partes = x.nombre.trim().split(/\s+/);
+            const nombres = partes.length > 2 ? partes.slice(0, partes.length - 2).join(' ') : partes[0];
+            const apellidos = partes.length > 2 ? partes.slice(-2).join(' ') : partes.slice(1).join(' ');
+            const [n] = await db.insertar('empleados', [{ empresa_id: estado.empresaId, nombres, apellidos, documento: 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase(), salario: smmlv, fecha_ingreso: hoyLocal(), area: areaP, cargo: x.rol || null }]);
+            estado.empleados.push(n); empId = n.id; creados++;
+          }
+          for (const w of Object.values(x.semanas)) for (const d of w.dias) {
+            filas.push({ empresa_id: estado.empresaId, empleado_id: empId, fecha: d.fecha, estado: d.estado, am_entrada: d.am_entrada, am_salida: d.am_salida, pm_entrada: d.pm_entrada, pm_salida: d.pm_salida, funcion: d.funcion, area: w.area });
+          }
+        }
+        if (!filas.length) throw new Error('No elegiste a nadie para importar.');
+        // Si dos nombres de la planilla quedaron en la misma persona, gana el último
+        const unicas = [...new Map(filas.map((f) => [f.empleado_id + '|' + f.fecha, f])).values()];
+        await db.guardarVarios('horarios', unicas, 'empleado_id,fecha');
+        aviso(`${unicas.length} turnos guardados${creados ? ` · ${creados} ficha${creados > 1 ? 's' : ''} nueva${creados > 1 ? 's' : ''} (complétala${creados > 1 ? 's' : ''} en Empleados)` : ''}`);
+        $('#hor-semana').value = semanasUnicas[0]; horModo = 'programar';
+        if (vistaActual !== 'horarios') mostrarVista('horarios'); else pintarHorarios();
+      },
+    });
+  }
 
   // ------------------------------------------------------------------
   // Empresas
