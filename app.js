@@ -1632,7 +1632,7 @@
   // minutos de gracia para llegada tarde o salida antes (parámetro de la empresa)
   const tolerancia = () => { const t = empresaActual()?.tolerancia_min; return t === null || t === undefined ? 10 : +t; };
   const ESTADOS_HOR = [['trabaja', 'Trabaja'], ['descanso', 'Descanso (OFF)'], ['vacaciones', 'Vacaciones'], ['incapacidad', 'Incapacidad'], ['permiso', 'Permiso']];
-  let horModo = 'programar';
+  let horModo = 'planilla';
   const lunesDe = (iso) => { const f = C.aFecha(iso); return C.isoDia(C.sumarDias(f, -((f.getUTCDay() + 6) % 7))); };
   const hDec = (t) => (t ? +t.slice(0, 2) + +t.slice(3, 5) / 60 : null);
   const durBloque = (a, b) => { if (!a || !b) return 0; let x = hDec(b) - hDec(a); if (x < 0) x += 24; return x; };
@@ -1648,8 +1648,8 @@
     const dias = [...Array(7)].map((_, i) => C.isoDia(C.sumarDias(C.aFecha(ini), i)));
     $('#hor-rango').textContent = `${fechaLarga(dias[0])} → ${fechaLarga(dias[6])}`;
     $$('#hor-modos button').forEach((b) => b.classList.toggle('activa', b.dataset.modo === horModo));
-    $('#hor-copiar').hidden = horModo !== 'programar';
-    $('#hor-enviar').hidden = horModo !== 'programar';
+    $('#hor-copiar').hidden = !['programar', 'planilla'].includes(horModo);
+    $('#hor-enviar').hidden = !['programar', 'planilla'].includes(horModo);
     const cont = $('#horarios');
     if (!estado.empresaId) { cont.innerHTML = '<div class="vacio"><h2>Elige una empresa</h2></div>'; return; }
     const hs = await intentar(() => db.listar('horarios', { eq: { empresa_id: estado.empresaId }, gte: { fecha: dias[0] }, lte: { fecha: dias[6] } }));
@@ -1663,6 +1663,8 @@
       .sort((a, b) => ordenArea(a.area || 'Sin área') - ordenArea(b.area || 'Sin área') || (nombreProvisional(a) - nombreProvisional(b)) || nombreEmpleado(a).localeCompare(nombreEmpleado(b)));
     const filasConGrupo = (lista, fila, cols) => { let g = null; return lista.map((x) => { const e = x.e || x; const a = e.area || 'Sin área'; const head = a !== g ? `<tr class="fila-grupo"><td colspan="${cols}">${esc(a)}</td></tr>` : ''; g = a; return head + fila(x); }).join(''); };
     const cabeza = `<thead><tr><th>Empleado</th>${dias.map((d) => `<th class="${C.esDominicalOFestivo(d) ? 'col-fest' : ''}">${etiquetaDia(d)}${C.nombreFestivo(d) ? ' · festivo' : ''}</th>`).join('')}<th class="num">Semana</th></tr></thead>`;
+
+    if (horModo === 'planilla') { pintarPlanilla(cont, emps, dias, mapa, hs, areas); return; }
 
     if (horModo === 'programar') {
       const totalSemana = (e) => dias.reduce((s, d) => s + horasProg(mapa.get(e.id + '|' + d)), 0);
@@ -1799,6 +1801,124 @@
   $('#hor-sig').addEventListener('click', () => moverSemana(1));
   $('#hor-semana').addEventListener('change', () => pintarHorarios());
   $('#hor-area').addEventListener('change', () => pintarHorarios());
+
+  // ------------------------------------------------------------------
+  // Planilla: la semana como en el Excel de los líderes.
+  // Cada persona tiene 3 filas (AM, PM, función); cada día tiene Entra y Sale.
+  // Se escribe directo: 9, 14.5, 15:30, 24 (medianoche); OFF, VAC, INC o LIC en la primera casilla del día.
+  // Cada casilla se guarda sola al salir de ella.
+  // ------------------------------------------------------------------
+  const COD_ESTADO = { descanso: 'OFF', vacaciones: 'VAC', incapacidad: 'INC', permiso: 'LIC' };
+  const ESTADO_COD = { OFF: 'descanso', DESC: 'descanso', DESCANSO: 'descanso', D: 'descanso', VAC: 'vacaciones', INC: 'incapacidad', LIC: 'permiso', PER: 'permiso' };
+  // Texto de la casilla → 'HH:MM' (o null). Acepta 9 · 9.5 · 9,5 · 9:30 · 9am · 3:30pm · 24
+  function leerHora(txt) {
+    let t = String(txt || '').trim().toLowerCase().replace(/\s+/g, '').replace(',', '.');
+    if (!t) return { ok: true, v: null };
+    const ap = t.match(/^(\d{1,2})(?::(\d{2}))?(a|p)\.?m?\.?$/);
+    if (ap) { let h = +ap[1] % 12; if (ap[3] === 'p') h += 12; const m = +(ap[2] || 0); if (m > 59) return { ok: false }; return { ok: true, v: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` }; }
+    const hhmm = t.match(/^(\d{1,2}):(\d{2})$/);
+    if (hhmm) { const h = +hhmm[1], m = +hhmm[2]; if (h > 24 || m > 59 || (h === 24 && m)) return { ok: false }; return { ok: true, v: `${String(h).padStart(2, '0')}:${hhmm[2]}` }; }
+    if (/^\d{1,2}(\.\d+)?$/.test(t)) { const v = +t; if (v < 0 || v > 24) return { ok: false }; const min = Math.round(v * 60); return { ok: true, v: `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}` }; }
+    return { ok: false };
+  }
+  const verHora = (t) => { if (!t) return ''; const h = +t.slice(0, 2), m = t.slice(3, 5); return m === '00' ? String(h) : `${h}:${m}`; };
+
+  function pintarPlanilla(cont, emps, dias, mapa, hs, areas) {
+    const jornada = +((empresaActual() || {}).jornada_semanal) || +(C.parametroVigente(estado.parametros, dias[0]).jornada_semanal) || 42;
+    const funciones = [...new Set(hs.map((h) => h.funcion).filter(Boolean))].sort();
+    const totalDe = (e) => dias.reduce((s, d) => s + horasProg(mapa.get(e.id + '|' + d)), 0);
+    const difHtml = (t) => { const d = t - jornada; return t ? `<span class="pl-dif ${d > 0.01 ? 'pos' : d < -0.01 ? 'neg' : ''}">${d > 0 ? '+' : ''}${h2(d)}</span>` : ''; };
+    const celda = (e, d, campo, h) => {
+      let v = '';
+      if (h) v = h.estado !== 'trabaja' ? (campo === 'am_entrada' ? COD_ESTADO[h.estado] || '' : '') : campo === 'funcion' ? (h.funcion || '') : verHora(h[campo]);
+      const ancho = campo === 'funcion' ? 'pl-func' : 'pl-hora';
+      return `<input class="pl-in ${ancho}" data-emp="${e.id}" data-fecha="${d}" data-campo="${campo}" value="${esc(v)}" ${campo === 'funcion' ? 'list="pl-funciones"' : 'inputmode="decimal"'} autocomplete="off" aria-label="${esc(nombreEmpleado(e))} ${etiquetaDia(d)} ${campo.replace('_', ' ')}">`;
+    };
+    const cabeza = `<thead><tr><th class="pl-persona" rowspan="2">Persona</th><th rowspan="2"></th>${dias.map((d) => `<th colspan="2" class="pl-dia ${C.esDominicalOFestivo(d) ? 'col-fest' : ''}">${etiquetaDia(d)}${C.nombreFestivo(d) ? '<span class="sub">festivo</span>' : ''}</th>`).join('')}<th rowspan="2" class="num">Total</th><th rowspan="2" class="num">vs ${h2(jornada)} h</th></tr>
+      <tr>${dias.map(() => '<th class="pl-sub">Entra</th><th class="pl-sub">Sale</th>').join('')}</tr></thead>`;
+    let grupo = null;
+    const cuerpo = emps.map((e) => {
+      const a = e.area || 'Sin área';
+      const head = a !== grupo ? `<tr class="fila-grupo"><td colspan="${4 + dias.length * 2}">${esc(a)}</td></tr>` : ''; grupo = a;
+      const t = totalDe(e);
+      const fila = (turno, campos, primera) => `<tr class="pl-fila ${primera ? 'pl-primera' : ''} ${turno === 'FUNC' ? 'pl-ultima' : ''}" data-emp-fila="${e.id}">
+        ${primera ? `<td class="pl-persona" rowspan="3"><b>${esc(nombreEmpleado(e))}</b>${e.cargo ? `<span class="sub">${esc(e.cargo)}</span>` : ''}<button class="btn btn-mini btn-wa" type="button" data-compartir="${e.id}">Enviar horario</button></td>` : ''}
+        <td class="pl-turno">${turno}</td>
+        ${dias.map((d) => { const h = mapa.get(e.id + '|' + d); return turno === 'FUNC' ? `<td colspan="2" class="${h && h.estado !== 'trabaja' ? 'pl-off' : ''}">${celda(e, d, 'funcion', h)}</td>` : `<td class="${h && h.estado !== 'trabaja' ? 'pl-off' : ''}">${celda(e, d, campos[0], h)}</td><td class="${h && h.estado !== 'trabaja' ? 'pl-off' : ''}">${celda(e, d, campos[1], h)}</td>`; }).join('')}
+        ${primera ? `<td class="num pl-total" rowspan="3" data-total="${e.id}"><b>${h2(t)}</b></td><td class="num" rowspan="3" data-dif="${e.id}">${difHtml(t)}</td>` : ''}</tr>`;
+      return head + fila('AM', ['am_entrada', 'am_salida'], true) + fila('PM', ['pm_entrada', 'pm_salida']) + fila('FUNC', []);
+    }).join('');
+    cont.innerHTML = `<p class="nota">Escribe como en el Excel: <b>9</b>, <b>14.5</b> (2:30 pm), <b>15:30</b> o <b>24</b> (medianoche). En la primera casilla del día escribe <b>OFF</b> (descanso), <b>VAC</b>, <b>INC</b> o <b>LIC</b>. Se guarda solo al pasar a otra casilla. <b>Enter</b> baja a la fila siguiente.</p>
+      <datalist id="pl-funciones">${funciones.map((f) => `<option value="${esc(f)}">`).join('')}</datalist>
+      <div class="tabla-envoltura pl-envoltura"><table class="tabla tabla-planilla">${cabeza}<tbody>${cuerpo || `<tr><td colspan="${4 + dias.length * 2}" class="tenue">No hay empleados en esta área.</td></tr>`}</tbody></table></div>`;
+
+    cont.querySelectorAll('[data-compartir]').forEach((b) => b.addEventListener('click', () => compartirHorario(estado.empleados.find((x) => x.id === b.dataset.compartir), dias, mapa)));
+    const entradas = [...cont.querySelectorAll('.pl-in')];
+    const de = (emp, fecha, campo) => cont.querySelector(`.pl-in[data-emp="${emp}"][data-fecha="${fecha}"][data-campo="${campo}"]`);
+    // Navegación tipo hoja de cálculo
+    cont.addEventListener('keydown', (ev) => {
+      const el = ev.target; if (!el.classList || !el.classList.contains('pl-in')) return;
+      if (ev.key === 'Enter' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        const col = [...el.closest('tr').querySelectorAll('.pl-in')].indexOf(el);
+        let tr = el.closest('tr');
+        do { tr = ev.key === 'ArrowUp' ? tr.previousElementSibling : tr.nextElementSibling; } while (tr && !tr.querySelector('.pl-in'));
+        if (!tr) return;
+        const ins = [...tr.querySelectorAll('.pl-in')];
+        const destino = ins.length === dias.length && !el.dataset.campo.startsWith('fun') ? ins[Math.floor(col / 2)] : ins.length === dias.length * 2 && el.dataset.campo === 'funcion' ? ins[col * 2] : ins[Math.min(col, ins.length - 1)];
+        if (destino) { destino.focus(); destino.select(); }
+      }
+    });
+    cont.addEventListener('focusin', (ev) => { if (ev.target.classList && ev.target.classList.contains('pl-in')) ev.target.select(); });
+    const pendientes = new Map();
+    cont.addEventListener('change', (ev) => {
+      const el = ev.target; if (!el.classList || !el.classList.contains('pl-in')) return;
+      const k = el.dataset.emp + '|' + el.dataset.fecha;
+      clearTimeout(pendientes.get(k)); pendientes.set(k, setTimeout(() => guardarDia(el.dataset.emp, el.dataset.fecha, el.dataset.campo), 150));
+    });
+    const marcarDia = (emp, fecha, cls) => ['am_entrada', 'am_salida', 'pm_entrada', 'pm_salida', 'funcion'].forEach((c) => { const x = de(emp, fecha, c); if (x) { x.classList.remove('pl-guardando', 'pl-ok', 'pl-mal'); if (cls) x.classList.add(cls); } });
+    async function guardarDia(emp, fecha, campo) {
+      const val = (c) => (de(emp, fecha, c) || {}).value || '';
+      const e = estado.empleados.find((x) => x.id === emp);
+      const previo = mapa.get(emp + '|' + fecha);
+      let cod = val('am_entrada').trim().toUpperCase();
+      // Si el día estaba en OFF/VAC/… y escribe una hora en otra casilla, pasa a ser día de trabajo
+      if (ESTADO_COD[cod] && campo && /_(entrada|salida)$/.test(campo) && campo !== 'am_entrada' && val(campo).trim()) { de(emp, fecha, 'am_entrada').value = ''; cod = ''; }
+      let fila;
+      if (ESTADO_COD[cod]) {
+        fila = { estado: ESTADO_COD[cod], am_entrada: null, am_salida: null, pm_entrada: null, pm_salida: null, funcion: val('funcion').trim() || null };
+      } else {
+        const r = {}; let error = null;
+        for (const c of ['am_entrada', 'am_salida', 'pm_entrada', 'pm_salida']) {
+          const x = leerHora(val(c)); if (!x.ok) { error = c; break; } r[c] = x.v;
+        }
+        if (error) { const x = de(emp, fecha, error); x.classList.add('pl-mal'); aviso(`«${x.value}» no es una hora. Escribe por ejemplo 9, 14.5 o 15:30 (u OFF, VAC, INC, LIC).`); return; }
+        // Turno incompleto: espera a que escriba la otra casilla
+        if ((!!r.am_entrada) !== (!!r.am_salida) || (!!r.pm_entrada) !== (!!r.pm_salida)) { marcarDia(emp, fecha, null); return; }
+        if (!r.am_entrada && r.pm_entrada) { r.am_entrada = r.pm_entrada; r.am_salida = r.pm_salida; r.pm_entrada = r.pm_salida = null; }
+        const largo = durBloque(r.am_entrada, r.am_salida) + durBloque(r.pm_entrada, r.pm_salida);
+        if (largo > 16) { aviso(`Ese día suma ${h2(largo)} h: revisa que la salida sea después de la entrada.`); de(emp, fecha, 'am_salida').classList.add('pl-mal'); return; }
+        fila = r.am_entrada ? { estado: 'trabaja', ...r, funcion: val('funcion').trim() || null } : null;
+      }
+      marcarDia(emp, fecha, 'pl-guardando');
+      try {
+        if (!fila) {
+          if (previo) { await db.eliminar('horarios', previo.id); mapa.delete(emp + '|' + fecha); }
+        } else {
+          const [g] = await db.guardarVarios('horarios', [{ empresa_id: estado.empresaId, empleado_id: emp, fecha, area: (previo && previo.area) || (e && e.area) || null, ...fila }], 'empleado_id,fecha');
+          mapa.set(emp + '|' + fecha, g || { ...(previo || {}), ...fila });
+        }
+        marcarDia(emp, fecha, 'pl-ok'); setTimeout(() => marcarDia(emp, fecha, null), 1200);
+        const h = mapa.get(emp + '|' + fecha);
+        ['am_entrada', 'am_salida', 'pm_entrada', 'pm_salida'].forEach((c) => { const x = de(emp, fecha, c); if (x && document.activeElement !== x) x.value = h ? (h.estado !== 'trabaja' ? (c === 'am_entrada' ? COD_ESTADO[h.estado] : '') : verHora(h[c])) : ''; x.closest('td').classList.toggle('pl-off', !!(h && h.estado !== 'trabaja')); });
+        const t = totalDe(e || { id: emp });
+        cont.querySelector(`[data-total="${emp}"]`).innerHTML = `<b>${h2(t)}</b>`;
+        cont.querySelector(`[data-dif="${emp}"]`).innerHTML = difHtml(t);
+      } catch (err) { marcarDia(emp, fecha, 'pl-mal'); aviso('No se guardó: ' + err.message); }
+    }
+    if (!entradas.length) return;
+  }
+
   $$('#hor-modos button').forEach((b) => b.addEventListener('click', () => { horModo = b.dataset.modo; pintarHorarios(); }));
   $('#hor-copiar').addEventListener('click', () => intentar(async () => {
     const ini = lunesDe($('#hor-semana').value || hoyLocal());
@@ -1972,7 +2092,7 @@
         const unicas = [...new Map(filas.map((f) => [f.empleado_id + '|' + f.fecha, f])).values()];
         await db.guardarVarios('horarios', unicas, 'empleado_id,fecha');
         aviso(`${unicas.length} turnos guardados${creados ? ` · ${creados} ficha${creados > 1 ? 's' : ''} nueva${creados > 1 ? 's' : ''} (complétala${creados > 1 ? 's' : ''} en Empleados)` : ''}`);
-        $('#hor-semana').value = semanasUnicas[0]; horModo = 'programar';
+        $('#hor-semana').value = semanasUnicas[0]; horModo = 'planilla';
         if (vistaActual !== 'horarios') mostrarVista('horarios'); else pintarHorarios();
       },
     });
