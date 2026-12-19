@@ -145,6 +145,7 @@
         if (nombre === 'cambiar_rol_usuario') { (t.accesos || []).filter((a) => a.usuario_id === args.p_usuario).forEach((a) => { a.rol = args.p_rol; }); return 'ok'; }
         if (nombre === 'asignar_empresa_usuario') { const a = (t.accesos || []).find((x) => x.usuario_id === args.p_usuario); if (a) t.accesos.push({ ...a, empresa_id: args.p_empresa }); return 'ok'; }
         if (nombre === 'mis_permisos') return [];
+        if (nombre === 'usuarios_mi_empresa') return [];
         if (nombre === 'personas_horario') return t.empleados.filter((e) => e.empresa_id === args.p_empresa && e.activo !== false);
         if (nombre === 'permisos_usuario_empresa') { (t.accesos || []).filter((a) => a.usuario_id === args.p_usuario && a.empresa_id === args.p_empresa).forEach((a) => { a.acceso = args.p_acceso; a.edita_horarios = args.p_edita; a.areas = args.p_areas; }); return null; }
         if (nombre === 'quitar_usuario_empresa') { t.accesos = (t.accesos || []).filter((a) => !(a.usuario_id === args.p_usuario && a.empresa_id === args.p_empresa)); return 'ok'; }

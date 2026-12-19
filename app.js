@@ -21,6 +21,7 @@
   // Permisos del usuario en la empresa que está viendo (Soporte TI: todo)
   const permisoEmp = () => esStaff() ? { acceso: 'completo', edita_horarios: true, areas: null } : ((estado.permisos || []).find((p) => p.empresa_id === estado.empresaId) || { acceso: 'completo', edita_horarios: false, areas: null });
   const esLider = () => permisoEmp().acceso === 'lider';
+  const gestionaUsuarios = () => esAdmin() || !!permisoEmp().gestiona_usuarios;
   const areasPermitidas = () => { const a = permisoEmp().areas; return a && a.length ? a : null; };
   const puedeEditarHorario = (area) => { const p = permisoEmp(); return !!p.edita_horarios && (!areasPermitidas() || areasPermitidas().includes(area || 'Sin área')); };
   const editaAlgunHorario = () => !!permisoEmp().edita_horarios;
@@ -28,7 +29,9 @@
   function aplicarPermisos() {
     const lider = esLider();
     $$('.pestanas [data-vista]').forEach((b) => { if (['empresas', 'parametros', 'usuarios', 'admin'].includes(b.dataset.vista)) return; b.hidden = lider && b.dataset.vista !== 'horarios'; });
-    $$('.pestanas [data-vista="admin"]').forEach((b) => { b.hidden = !esStaff(); });
+    $$('.pestanas [data-vista="admin"]').forEach((b) => { b.hidden = !(esStaff() || gestionaUsuarios()); });
+    $$('#subnav-admin [data-vista="usuarios"]').forEach((b) => { b.hidden = !gestionaUsuarios(); });
+    if (!esStaff()) vistaAdmin = 'usuarios';
     $$('.ir-marcar').forEach((a) => { a.hidden = lider; });
     $$('#hor-modos [data-modo="comparar"], #hor-modos [data-modo="areas"]').forEach((b) => { b.hidden = lider; });
     $$('#hor-modos .eyebrow, #hor-modos span').forEach((x) => { if (/laborado/i.test(x.textContent)) x.hidden = lider; });
@@ -2417,7 +2420,9 @@
   const ROLES_TXT = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Usuario de empresa' };
   const U = window.JornalUsuario;
   async function pintarUsuarios() {
-    if (!esAdmin()) return;
+    $$('#nu-rol, #nu-empresa').forEach((x) => { x.closest('.campo').hidden = !esAdmin(); });
+    if (!esAdmin()) { if (gestionaUsuarios()) await pintarUsuariosEmpresa(); return; }
+    $('#usuarios-ayuda').textContent = 'Tú defines el usuario y una contraseña temporal; al entrar por primera vez, Jornal le pide cambiarla. Un usuario de empresa solo ve las empresas que le asignes; administradores y técnicos ven todas. En «Permisos» de cada empresa defines si es líder, si edita horarios, sus áreas y si administra los usuarios de su empresa.';
     $('#nu-empresa').innerHTML = '<option value="">— Ninguna —</option>' + estado.empresas.map((e) => `<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
     if (estado.empresaId) $('#nu-empresa').value = estado.empresaId;
     const t = $('#tabla-usuarios');
@@ -2447,24 +2452,7 @@
     t.querySelectorAll('[data-permisos]').forEach((b) => b.addEventListener('click', () => {
       const u = lista.find((x) => x.usuario_id === b.dataset.usuario);
       const e = (u.empresas || []).find((x) => x.id === b.dataset.permisos) || {};
-      const emp = estado.empresas.find((x) => x.id === e.id) || {};
-      const areasEmp = [...new Set([...(emp.areas && emp.areas.length ? emp.areas : AREAS_BASE)])];
-      const marcadas = new Set(e.areas || []);
-      abrirDialogo({
-        titulo: `Permisos de ${U.mostrar(u.usuario)} en ${e.nombre}`,
-        textoGuardar: 'Guardar permisos',
-        campos: [
-          { nombre: 'acceso', etiqueta: 'Qué puede ver', tipo: 'select', ancho: true, opciones: [['completo', 'Acceso completo (Talento Humano: nómina, reporte, empleados…)'], ['lider', 'Líder: solo Horarios, sin salarios ni nómina']] },
-          { nombre: 'edita', etiqueta: 'Edita horarios (puede programar y cambiar turnos)', tipo: 'check', ancho: true },
-          { tipo: 'texto', html: `<div class="ancho"><label>Áreas que maneja</label><p class="nota">Si no marcas ninguna, ve y edita todas las áreas.</p><div class="areas-check">${areasEmp.map((a, i) => `<label class="check"><input type="checkbox" data-area-perm value="${esc(a)}" ${marcadas.has(a) ? 'checked' : ''}> ${esc(a)}</label>`).join('')}</div></div>` },
-        ],
-        valores: { acceso: e.acceso || 'completo', edita: !!e.edita_horarios },
-        alGuardar: async (d) => {
-          const areas = [...$('#dialogo-campos').querySelectorAll('[data-area-perm]:checked')].map((x) => x.value);
-          await db.rpc('permisos_usuario_empresa', { p_usuario: u.usuario_id, p_empresa: e.id, p_acceso: d.acceso, p_edita: !!d.edita, p_areas: areas });
-          aviso('Permisos guardados'); pintarUsuarios();
-        },
-      });
+      abrirPermisos({ usuario_id: u.usuario_id, nombre: U.mostrar(u.usuario), empresa_id: e.id, empresa: e.nombre, acceso: e.acceso, edita: e.edita_horarios, areas: e.areas, gestiona: e.gestiona_usuarios });
     }));
     t.querySelectorAll('[data-asignar]').forEach((b) => b.addEventListener('click', () => abrirDialogo({
       titulo: 'Asignar empresa',
@@ -2488,19 +2476,81 @@
       alGuardar: async () => { await db.gestionarUsuarios({ accion: 'eliminar', usuario_id: b.dataset.eliminar }); aviso('Usuario eliminado'); pintarUsuarios(); },
     })));
   }
+  // Diálogo de permisos de un usuario en una empresa (lo usan el administrador y Talento Humano)
+  function abrirPermisos(x, despues) {
+    const emp = estado.empresas.find((e) => e.id === x.empresa_id) || {};
+    const areasEmp = [...new Set([...(emp.areas && emp.areas.length ? emp.areas : AREAS_BASE)])];
+    const marcadas = new Set(x.areas || []);
+    abrirDialogo({
+      titulo: `Permisos de ${x.nombre}${x.empresa ? ' en ' + x.empresa : ''}`,
+      textoGuardar: 'Guardar permisos',
+      campos: [
+        { nombre: 'acceso', etiqueta: 'Qué puede ver', tipo: 'select', ancho: true, opciones: [['lider', 'Líder: solo Horarios, sin salarios ni nómina'], ['completo', 'Acceso completo: nómina, reporte, empleados y horarios']] },
+        { nombre: 'edita', etiqueta: 'Edita horarios (puede programar y cambiar turnos)', tipo: 'check', ancho: true },
+        { tipo: 'texto', html: `<div class="ancho"><label>Áreas que maneja</label><p class="nota">Si no marcas ninguna, ve y edita todas las áreas.</p><div class="areas-check">${areasEmp.map((a) => `<label class="check"><input type="checkbox" data-area-perm value="${esc(a)}" ${marcadas.has(a) ? 'checked' : ''}> ${esc(a)}</label>`).join('')}</div></div>` },
+        ...(esAdmin() ? [{ nombre: 'gestiona', etiqueta: 'Administra los usuarios de esta empresa (crear usuarios y dar estos permisos). Solo con acceso completo.', tipo: 'check', ancho: true }] : []),
+      ],
+      valores: { acceso: x.acceso || 'lider', edita: !!x.edita, gestiona: !!x.gestiona },
+      alGuardar: async (d) => {
+        const areas = [...$('#dialogo-campos').querySelectorAll('[data-area-perm]:checked')].map((c) => c.value);
+        await db.rpc('permisos_usuario_empresa', { p_usuario: x.usuario_id, p_empresa: x.empresa_id, p_acceso: d.acceso, p_edita: !!d.edita, p_areas: areas, p_gestiona: esAdmin() ? !!d.gestiona : null });
+        aviso('Permisos guardados'); (despues || pintarUsuarios)();
+      },
+    });
+  }
+  // Talento Humano: usuarios de su empresa
+  async function pintarUsuariosEmpresa() {
+    const t = $('#tabla-usuarios');
+    const emp = empresaActual() || {};
+    const lista = (await intentar(() => db.rpc('usuarios_mi_empresa', { p_empresa: estado.empresaId }))) || [];
+    const ve = (u) => u.acceso === 'lider' ? `<b>Líder</b> · solo horarios${u.areas && u.areas.length ? ' de ' + esc(u.areas.join(', ')) : ' (todas las áreas)'}` : 'Acceso completo';
+    t.innerHTML = `<thead><tr><th>Usuario</th><th>Qué ve</th><th>Horarios</th><th>Estado</th><th></th></tr></thead><tbody>${
+      lista.map((u) => `<tr>
+        <td><strong class="mono">${esc(U.mostrar(u.usuario))}</strong><span class="sub">${esc(u.nombre && u.nombre !== u.usuario ? u.nombre : '')}</span></td>
+        <td>${ve(u)}${u.gestiona_usuarios ? '<span class="sub">Administra usuarios</span>' : ''}</td>
+        <td>${u.edita_horarios ? '<span class="chip chip-ok">Edita</span>' : '<span class="chip">Solo ve</span>'}</td>
+        <td>${u.debe_cambiar ? '<span class="chip chip-aviso">Contraseña temporal</span>' : '<span class="chip chip-ok">Activo</span>'}${u.ultimo_ingreso ? `<span class="sub">último ingreso ${new Date(u.ultimo_ingreso).toLocaleDateString('es-CO')}</span>` : '<span class="sub">no ha entrado</span>'}</td>
+        <td class="acciones-fila">${u.editable ? `<button class="btn btn-mini btn-primario" type="button" data-perm-emp="${u.usuario_id}">Permisos</button>
+          <button class="btn btn-mini" type="button" data-clave="${u.usuario_id}" data-nombre="${esc(U.mostrar(u.usuario))}">Restablecer contraseña</button>
+          <button class="btn btn-mini btn-peligro" type="button" data-eliminar="${u.usuario_id}" data-nombre="${esc(U.mostrar(u.usuario))}">Eliminar</button>` : '<span class="tenue">—</span>'}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="tenue">Todavía no hay usuarios.</td></tr>'}</tbody>`;
+    ($('#usuarios-ayuda').innerHTML = `Usuarios de <b>${esc(emp.nombre || '')}</b>. Crea un usuario para cada líder (por ejemplo «rafael.cocina») con una contraseña temporal; al entrar, Jornal le pide cambiarla. Luego en <b>Permisos</b> elige qué ve, si edita horarios y qué áreas maneja.`);
+    t.querySelectorAll('[data-perm-emp]').forEach((b) => b.addEventListener('click', () => {
+      const u = lista.find((x) => x.usuario_id === b.dataset.permEmp);
+      abrirPermisos({ usuario_id: u.usuario_id, nombre: U.mostrar(u.usuario), empresa_id: estado.empresaId, acceso: u.acceso, edita: u.edita_horarios, areas: u.areas });
+    }));
+    t.querySelectorAll('[data-clave]').forEach((b) => b.addEventListener('click', () => abrirDialogo({
+      titulo: `Restablecer contraseña · ${b.dataset.nombre}`,
+      campos: [
+        { tipo: 'texto', html: '<p class="ancho nota">Pon una contraseña temporal y dásela a la persona. Al entrar, Jornal le pedirá cambiarla.</p>' },
+        { nombre: 'clave', etiqueta: 'Contraseña temporal (mínimo 10 caracteres, con letras y números)', requerido: true, ancho: true },
+      ],
+      textoGuardar: 'Restablecer',
+      alGuardar: async (d) => { await db.gestionarUsuarios({ accion: 'clave', usuario_id: b.dataset.clave, clave: d.clave, empresa_id: estado.empresaId }); aviso('Contraseña temporal asignada'); pintarUsuarios(); },
+    })));
+    t.querySelectorAll('[data-eliminar]').forEach((b) => b.addEventListener('click', () => abrirDialogo({
+      titulo: `Eliminar usuario · ${b.dataset.nombre}`,
+      campos: [{ tipo: 'texto', html: `<p class="ancho">El usuario <strong>${esc(b.dataset.nombre)}</strong> ya no podrá entrar a Jornal. Los horarios y demás datos no se borran.</p>` }],
+      textoGuardar: 'Eliminar usuario',
+      alGuardar: async () => { await db.gestionarUsuarios({ accion: 'eliminar', usuario_id: b.dataset.eliminar, empresa_id: estado.empresaId }); aviso('Usuario eliminado'); pintarUsuarios(); },
+    })));
+  }
   $('#form-usuario').addEventListener('submit', (ev) => {
     ev.preventDefault();
     intentar(async () => {
       const btn = $('#btn-crear-usuario'); btn.disabled = true; btn.textContent = 'Creando…';
       try {
-        const rol = $('#nu-rol').value, empresa_id = $('#nu-empresa').value || null;
+        const rol = esAdmin() ? $('#nu-rol').value : 'cliente', empresa_id = esAdmin() ? ($('#nu-empresa').value || null) : estado.empresaId;
         if (rol === 'cliente' && !empresa_id) { aviso('Elige la empresa a la que pertenece este usuario.'); return; }
         const clave = $('#nu-clave').value;
         if (!claveFuerte(clave)) { aviso('La contraseña temporal debe tener al menos 10 caracteres, con letras y números.'); return; }
-        const r = await db.gestionarUsuarios({ accion: 'crear', usuario: $('#nu-usuario').value.trim(), nombre: $('#nu-nombre').value.trim() || undefined, clave, rol, empresa_id });
+        const nombre = $('#nu-nombre').value.trim() || $('#nu-usuario').value.trim();
+        const r = await db.gestionarUsuarios({ accion: 'crear', usuario: $('#nu-usuario').value.trim(), nombre: $('#nu-nombre').value.trim() || undefined, clave, rol, empresa_id, ...(esAdmin() ? {} : { acceso: 'lider', edita_horarios: false }) });
         aviso(`Usuario "${r.usuario}" creado. Entra con ese usuario y la contraseña temporal.`);
         ['#nu-usuario', '#nu-nombre', '#nu-clave'].forEach((id) => { $(id).value = ''; });
-        pintarUsuarios();
+        await pintarUsuarios();
+        // Talento Humano: de una vez elige sus permisos
+        if (!esAdmin() && r.usuario_id) abrirPermisos({ usuario_id: r.usuario_id, nombre: r.usuario || nombre, empresa_id: estado.empresaId, acceso: 'lider', edita: true, areas: [] });
       } finally { btn.disabled = false; btn.textContent = 'Crear usuario'; }
     });
   });

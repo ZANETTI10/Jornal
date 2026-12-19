@@ -891,3 +891,99 @@ begin
   update public.empleados set token_horario = v_tok where id = p_empleado;
   return v_tok;
 end $$;
+
+-- =====================================================================
+-- 26. Talento Humano administra los usuarios de SU empresa (dic 2026)
+--   · gestiona_usuarios: solo lo activa un administrador de Soporte TI.
+--   · Quien lo tiene puede, en esa empresa: crear usuarios (siempre rol "Usuario de empresa"),
+--     darles permisos (líder / completo, edita horarios, áreas), restablecer su contraseña
+--     temporal y quitarles el acceso. No puede tocar administradores, técnicos, a otros
+--     gestores, a sí mismo, ni usuarios que pertenezcan a otra empresa.
+-- =====================================================================
+alter table public.usuarios_empresas add column if not exists gestiona_usuarios boolean not null default false;
+
+-- ¿El usuario que llama administra los usuarios de esta empresa?
+create or replace function public.gestiona_usuarios_empresa(eid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.es_admin()
+      or exists (select 1 from public.usuarios_empresas where usuario_id = auth.uid() and empresa_id = eid and gestiona_usuarios and acceso = 'completo');
+$$;
+revoke all on function public.gestiona_usuarios_empresa(uuid) from public, anon;
+grant execute on function public.gestiona_usuarios_empresa(uuid) to authenticated;
+
+-- ¿Puede el que llama administrar a ese usuario en esa empresa?
+create or replace function public.puede_gestionar_usuario(p_usuario uuid, eid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.es_admin() or (
+    public.gestiona_usuarios_empresa(eid)
+    and p_usuario <> auth.uid()
+    and coalesce((select rol from public.usuarios_perfil where id = p_usuario), 'cliente') = 'cliente'
+    and exists (select 1 from public.usuarios_empresas where usuario_id = p_usuario and empresa_id = eid and not gestiona_usuarios)
+    and not exists (select 1 from public.usuarios_empresas where usuario_id = p_usuario and empresa_id <> eid)
+  );
+$$;
+revoke all on function public.puede_gestionar_usuario(uuid, uuid) from public, anon;
+grant execute on function public.puede_gestionar_usuario(uuid, uuid) to authenticated;
+
+-- Usuarios de una empresa (para quien la administra)
+create or replace function public.usuarios_mi_empresa(p_empresa uuid)
+returns table(usuario_id uuid, usuario text, nombre text, ultimo_ingreso timestamptz, debe_cambiar boolean,
+              acceso text, edita_horarios boolean, areas text[], gestiona_usuarios boolean, editable boolean)
+language sql stable security definer set search_path = public, auth as $$
+  select u.id, coalesce(u.raw_user_meta_data->>'usuario', u.email::text), coalesce(u.raw_user_meta_data->>'nombre', p.nombre),
+         u.last_sign_in_at, coalesce((u.raw_user_meta_data->>'debe_cambiar_clave')::boolean, false),
+         ue.acceso, ue.edita_horarios, ue.areas, ue.gestiona_usuarios, public.puede_gestionar_usuario(u.id, p_empresa)
+  from public.usuarios_empresas ue
+  join auth.users u on u.id = ue.usuario_id
+  left join public.usuarios_perfil p on p.id = u.id
+  where ue.empresa_id = p_empresa and public.gestiona_usuarios_empresa(p_empresa)
+    and coalesce(p.rol, 'cliente') = 'cliente'
+  order by 2;
+$$;
+revoke all on function public.usuarios_mi_empresa(uuid) from public, anon;
+grant execute on function public.usuarios_mi_empresa(uuid) to authenticated;
+
+-- Permisos: el administrador o quien administra la empresa (este último no puede dar "gestiona usuarios")
+drop function if exists public.permisos_usuario_empresa(uuid, uuid, text, boolean, text[]);
+create or replace function public.permisos_usuario_empresa(p_usuario uuid, p_empresa uuid, p_acceso text, p_edita boolean, p_areas text[], p_gestiona boolean default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.puede_gestionar_usuario(p_usuario, p_empresa) then raise exception 'No puedes cambiar los permisos de este usuario'; end if;
+  if p_acceso not in ('completo', 'lider') then raise exception 'Acceso no válido'; end if;
+  update public.usuarios_empresas
+     set acceso = p_acceso, edita_horarios = coalesce(p_edita, false),
+         areas = case when p_areas is null or cardinality(p_areas) = 0 then null else p_areas end,
+         gestiona_usuarios = case when public.es_admin() and p_gestiona is not null then p_gestiona and p_acceso = 'completo' else gestiona_usuarios end
+   where usuario_id = p_usuario and empresa_id = p_empresa;
+  if not found then raise exception 'Ese usuario no tiene acceso a esa empresa'; end if;
+end $$;
+revoke all on function public.permisos_usuario_empresa(uuid, uuid, text, boolean, text[], boolean) from public, anon;
+grant execute on function public.permisos_usuario_empresa(uuid, uuid, text, boolean, text[], boolean) to authenticated;
+
+-- Mis permisos ahora incluye si administro usuarios
+drop function if exists public.mis_permisos();
+create or replace function public.mis_permisos()
+returns table(empresa_id uuid, acceso text, edita_horarios boolean, areas text[], gestiona_usuarios boolean)
+language sql stable security definer set search_path = public as $$
+  select ue.empresa_id, ue.acceso, ue.edita_horarios, ue.areas, ue.gestiona_usuarios from public.usuarios_empresas ue where ue.usuario_id = auth.uid();
+$$;
+revoke all on function public.mis_permisos() from public, anon;
+grant execute on function public.mis_permisos() to authenticated;
+
+-- Lista del administrador con el nuevo permiso
+create or replace function public.usuarios_jornal()
+returns table(usuario_id uuid, usuario text, email text, nombre text, rol text, ultimo_ingreso timestamptz, debe_cambiar boolean, empresas jsonb)
+language sql stable security definer set search_path = public, auth as $$
+  select u.id,
+         coalesce(u.raw_user_meta_data->>'usuario', u.email::text),
+         u.email::text, coalesce(u.raw_user_meta_data->>'nombre', p.nombre), coalesce(p.rol, 'cliente'), u.last_sign_in_at,
+         coalesce((u.raw_user_meta_data->>'debe_cambiar_clave')::boolean, false),
+         coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.nombre, 'acceso', ue.acceso, 'edita_horarios', ue.edita_horarios, 'areas', ue.areas, 'gestiona_usuarios', ue.gestiona_usuarios) order by e.nombre)
+                   from public.usuarios_empresas ue join public.empresas e on e.id = ue.empresa_id
+                   where ue.usuario_id = u.id), '[]'::jsonb)
+  from auth.users u left join public.usuarios_perfil p on p.id = u.id
+  where public.es_admin()
+  order by 2;
+$$;
+
+-- (Para activar a Talento Humano: Ajustes → Usuarios → Permisos → «Administra los usuarios de esta empresa».)
