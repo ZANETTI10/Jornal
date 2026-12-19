@@ -66,7 +66,7 @@
     $('#resumen').innerHTML = `
       <div class="cifra"><small>Programado</small><b>${hh(prog)}</b></div>
       <div class="cifra"><small>Trabajado</small><b>${hh(lab)}</b></div>
-      <div class="cifra"><small>${pasada ? 'Saldo' : 'Saldo a hoy'}</small><b class="${saldo > 0.25 ? 'pos' : saldo < -0.25 ? 'neg' : ''}">${saldo > 0 ? '+' : ''}${hh(saldo)}</b></div>`;
+      <div class="cifra"><small>${pasada ? 'Saldo' : 'Saldo a hoy'}</small>${prog ? `<b class="${saldo > 0.25 ? 'pos' : saldo < -0.25 ? 'neg' : ''}">${saldo > 0 ? '+' : ''}${hh(saldo)}</b>` : '<b>—</b>'}</div>`;
     $('#resumen').hidden = false;
     document.querySelectorAll('#semanas button').forEach((b) => b.classList.toggle('activa', +b.dataset.s === semana));
   }
